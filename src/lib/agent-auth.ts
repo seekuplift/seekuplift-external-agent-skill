@@ -33,10 +33,10 @@ export const AGENT_RATE_LIMITS = {
   perNetwork: { limit: 240, windowMs: 60_000 },
 } as const
 
-/** Sweep idle subjects once the table grows past this many keys. */
-const RATE_LIMIT_GC_THRESHOLD = 10_000
-/** A timestamp older than this is expired under every window above. */
-const MAX_WINDOW_MS = 24 * 60 * 60 * 1000
+/** Sweep idle subjects at most this often. A full-map sweep is synchronous in
+ *  single-threaded Node, so running it per request past a size threshold
+ *  would stall every caller once many networks are active. */
+const RATE_LIMIT_SWEEP_INTERVAL_MS = 60_000
 
 // ─── Key list ───────────────────────────────────────────────────────────────
 
@@ -144,19 +144,31 @@ export type RateLimitStore = Map<string, number[]>
 
 const sharedStore: RateLimitStore = new Map()
 
+/** When each store was last swept (per store, so test stores stay isolated). */
+const lastSweep = new WeakMap<RateLimitStore, number>()
+
+/**
+ * Drop subjects with no hit inside `windowMs`: they can no longer count
+ * against any request, so the table holds only the networks active in the
+ * last window. Runs at most once per {@link RATE_LIMIT_SWEEP_INTERVAL_MS}.
+ */
+function sweepIdle(store: RateLimitStore, windowMs: number, now: number): void {
+  const last = lastSweep.get(store)
+  if (last !== undefined && now - last < RATE_LIMIT_SWEEP_INTERVAL_MS) return
+  lastSweep.set(store, now)
+  const cutoff = now - windowMs
+  for (const [key, hits] of store) {
+    if (hits.length === 0 || hits[hits.length - 1] <= cutoff) store.delete(key)
+  }
+}
+
 function checkWindow(
   store: RateLimitStore,
   subject: string,
   rule: RateLimitRule,
   now: number,
 ): { allowed: boolean; retryAfterSec: number } {
-  if (store.size > RATE_LIMIT_GC_THRESHOLD) {
-    for (const [key, hits] of store) {
-      if (hits.length === 0 || hits[hits.length - 1] < now - MAX_WINDOW_MS) {
-        store.delete(key)
-      }
-    }
-  }
+  sweepIdle(store, rule.windowMs, now)
   const cutoff = now - rule.windowMs
   const hits = store.get(subject) ?? []
   while (hits.length > 0 && hits[0] <= cutoff) hits.shift()

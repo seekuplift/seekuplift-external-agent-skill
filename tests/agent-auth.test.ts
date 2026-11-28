@@ -126,6 +126,16 @@ describe('checkAgentAccess — permissionless access with partner keys', () => {
     }
   })
 
+  it('idle networks expire after the window, swept at most once a minute', () => {
+    const store: RateLimitStore = new Map()
+    for (let i = 0; i < 12_000; i++) checkAgentAccess(hdrs({}), `10.${i >> 8}.${i & 255}.1`, opts(store, 0))
+    assert.equal(store.size, 12_000, 'no sweep inside the first minute')
+    checkAgentAccess(hdrs({}), '1.1.1.1', opts(store, 61_000))
+    assert.equal(store.size, 1, 'every network idle past the 60 s window is gone')
+    checkAgentAccess(hdrs({}), '1.1.1.2', opts(store, 62_000))
+    assert.equal(store.size, 2, 'the next sweep waits a minute')
+  })
+
   it('the window slides: old hits stop counting', () => {
     const store: RateLimitStore = new Map()
     for (let i = 0; i < 3; i++) checkAgentAccess(hdrs({}), '1.1.1.1', opts(store, 0))
