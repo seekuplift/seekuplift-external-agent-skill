@@ -38,6 +38,8 @@ command -v node >/dev/null || { echo "node missing — install Node.js 24 LTS fi
 # Preflight (nothing on the host has changed yet).
 [ -d /etc/caddy/conf.d ] && grep -q '^import /etc/caddy/conf.d/' /etc/caddy/Caddyfile \
   || { echo "backend Caddyfile with the conf.d import is not deployed — run backend-rs-sql ops/deploy/install-host.sh first" >&2; exit 1; }
+[ -s /etc/caddy/cf-origin-pull-ca.pem ] \
+  || { echo "/etc/caddy/cf-origin-pull-ca.pem missing — deploy the backend (install-host.sh) first" >&2; exit 1; }
 [ -s /etc/caddy/skill-origin.pem ] && [ -s /etc/caddy/skill-origin.key ] \
   || { echo "/etc/caddy/skill-origin.{pem,key} missing — DEPLOY.md 'One-time: origin certificate on each host'" >&2; exit 1; }
 avail=$(free -m | awk '/^Mem:/ {print $7}')

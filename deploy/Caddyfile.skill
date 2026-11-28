@@ -13,7 +13,15 @@
 skill.seekuplift.com:443 {
 	# Cloudflare Origin CA certificate (SSL mode Full (strict)) — a separate
 	# cert from app-api's; see DEPLOY.md "Production — colocated on hosts A+B".
-	tls /etc/caddy/skill-origin.pem /etc/caddy/skill-origin.key
+	tls /etc/caddy/skill-origin.pem /etc/caddy/skill-origin.key {
+		# Origin lock: only our Cloudflare zone's authenticated-origin-pull client
+		# certificate gets past the handshake. The CA file is installed by the
+		# backend's install-host.sh (backend-rs-sql docs/prod/origin-lock.md).
+		client_auth {
+			mode require_and_verify
+			trust_pool file /etc/caddy/cf-origin-pull-ca.pem
+		}
+	}
 
 	# /api/launch accepts a base64 `image` field: a 10 MB image (the backend's
 	# MAX_IMAGE_BYTES) is ~13.4 MB on the wire. 20 MB admits it with margin.
