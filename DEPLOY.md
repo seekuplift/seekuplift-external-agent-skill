@@ -29,6 +29,19 @@ address, `::ffff:` mapped forms normalize to the v4 key — mirroring backend
 TB-B-8). The limiter is in-process per `next start` instance — the two-host
 deployment roughly doubles the effective allowance.
 
+**Service capacity** (fixed in `src/lib/capacity.ts`, no env, per instance):
+at most 4 launches (8 more queue up to 10 s) and 24 trade/claim builds (48
+more queue up to 5 s) run at once, partner keys included; beyond that the
+call gets `429 { error: "rate_limited", subject: "service" }`. This bounds the
+service's RPC burst and its memory (a launch can hold a ~13 MB base64 body or
+a 10 MB fetched image) under `MemoryMax=768M` on host A.
+
+Production RPC (2026-11-30): both hosts use a dedicated Alchemy pay-as-you-go
+key (the owner's non-production Alchemy app, `~/.config/seekuplift/app-rpc-alchemy.env`
+locally), separate from the backend's Helius quota and from the app's Worker
+key. Pay-as-you-go has no monthly cap, so the capacity limits above are the
+spend bound.
+
 For production, use a private RPC (Helius, QuickNode, Triton) to avoid rate limits on `POST /api/launch` and `/api/trade/*` — those make multiple RPC calls per request.
 
 ---

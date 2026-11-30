@@ -4,7 +4,7 @@ import { join } from 'path'
 
 export const runtime = 'nodejs'
 
-/** GET /skill.md — the contract (version 1.0.0). */
+/** GET /skill.md — the contract (version 1.1.0). */
 export async function GET() {
   const skillMd = readFileSync(join(process.cwd(), 'SKILL.md'), 'utf-8')
   return new NextResponse(skillMd, {

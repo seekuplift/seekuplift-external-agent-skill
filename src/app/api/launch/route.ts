@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { checkAgentAccess } from '@/lib/agent-auth'
+import { launchGate, gated } from '@/lib/capacity'
 import { BackendHttpError, clientIpFromHeaders } from '@/lib/backend'
 import { LaunchError, prepareLaunch } from '@/lib/launch'
 
@@ -53,59 +54,61 @@ export async function POST(req: NextRequest) {
       headers: { 'cache-control': 'no-store', ...access.headers },
     })
   }
-  try {
-    const body = await req.json().catch(() => null)
-    const result = await prepareLaunch(body, clientIp, {}, access.keyId)
-    return NextResponse.json(
-      {
-        transaction: result.transaction,
-        mintAddress: result.mintAddress,
-        poolAddress: result.poolAddress,
-        metadataUrl: result.metadataUrl,
-        imageUrl: result.imageUrl,
-        configKey: result.configKey,
-        category: result.category,
-        quoteMint: result.quoteMint,
-        quoteSymbol: result.quoteSymbol,
-        quoteDecimals: result.quoteDecimals,
-        firstBuyAtoms: result.firstBuyAtoms,
-        lastValidBlockHeight: result.lastValidBlockHeight,
-        ...(result.mintVanity !== undefined ? { mintVanity: result.mintVanity } : {}),
-        ...(result.donationDefaulted ? { donationDefaulted: result.donationDefaulted } : {}),
-        note: (result.mintSigned
-          ? 'Deserialize from base64 as a legacy Transaction, sign with payerPublicKey, then submit to mainnet RPC. The mint keypair signature is already applied.' +
-            (result.mintVanity === false
-              ? ' This mint is a plain random address: the vanity (up) mint service was unavailable.'
-              : '')
-          : 'Deserialize from base64 as a legacy Transaction, sign with your mint keypair (mintPublicKey) AND payerPublicKey, then submit to mainnet RPC. No signature is applied.') +
-          (result.donationDefaulted
-            ? ' No donation was picked, so the platform share of trading fees goes to the managed fund.'
-            : ''),
-      },
-      { headers: { 'cache-control': 'no-store' } },
-    )
-  } catch (err) {
-    if (err instanceof LaunchError) {
+  return gated(launchGate, async () => {
+    try {
+      const body = await req.json().catch(() => null)
+      const result = await prepareLaunch(body, clientIp, {}, access.keyId)
       return NextResponse.json(
-        { error: err.fields.error ?? err.message, ...err.fields },
-        { status: err.status, headers: { 'cache-control': 'no-store' } },
+        {
+          transaction: result.transaction,
+          mintAddress: result.mintAddress,
+          poolAddress: result.poolAddress,
+          metadataUrl: result.metadataUrl,
+          imageUrl: result.imageUrl,
+          configKey: result.configKey,
+          category: result.category,
+          quoteMint: result.quoteMint,
+          quoteSymbol: result.quoteSymbol,
+          quoteDecimals: result.quoteDecimals,
+          firstBuyAtoms: result.firstBuyAtoms,
+          lastValidBlockHeight: result.lastValidBlockHeight,
+          ...(result.mintVanity !== undefined ? { mintVanity: result.mintVanity } : {}),
+          ...(result.donationDefaulted ? { donationDefaulted: result.donationDefaulted } : {}),
+          note: (result.mintSigned
+            ? 'Deserialize from base64 as a legacy Transaction, sign with payerPublicKey, then submit to mainnet RPC. The mint keypair signature is already applied.' +
+              (result.mintVanity === false
+                ? ' This mint is a plain random address: the vanity (up) mint service was unavailable.'
+                : '')
+            : 'Deserialize from base64 as a legacy Transaction, sign with your mint keypair (mintPublicKey) AND payerPublicKey, then submit to mainnet RPC. No signature is applied.') +
+            (result.donationDefaulted
+              ? ' No donation was picked, so the platform share of trading fees goes to the managed fund.'
+              : ''),
+        },
+        { headers: { 'cache-control': 'no-store' } },
       )
+    } catch (err) {
+      if (err instanceof LaunchError) {
+        return NextResponse.json(
+          { error: err.fields.error ?? err.message, ...err.fields },
+          { status: err.status, headers: { 'cache-control': 'no-store' } },
+        )
+      }
+      if (err instanceof BackendHttpError) {
+        // The backend's own refusal (rate limit, geo refusal that slipped the
+        // pre-check) — surface its status and error body unchanged.
+        const body =
+          err.body && typeof err.body === 'object'
+            ? err.body
+            : { error: err.message }
+        return NextResponse.json(body as Record<string, unknown>, {
+          status: err.status === 400 || err.status === 403 || err.status === 429 ? err.status : 502,
+          headers: { 'cache-control': 'no-store' },
+        })
+      }
+      const message = err instanceof Error ? err.message : String(err)
+      console.error('[/api/launch]', message)
+      // Generic body: upstream errors can embed the RPC URL (incl. API key).
+      return NextResponse.json({ error: 'upstream_error' }, { status: 502 })
     }
-    if (err instanceof BackendHttpError) {
-      // The backend's own refusal (rate limit, geo refusal that slipped the
-      // pre-check) — surface its status and error body unchanged.
-      const body =
-        err.body && typeof err.body === 'object'
-          ? err.body
-          : { error: err.message }
-      return NextResponse.json(body as Record<string, unknown>, {
-        status: err.status === 400 || err.status === 403 || err.status === 429 ? err.status : 502,
-        headers: { 'cache-control': 'no-store' },
-      })
-    }
-    const message = err instanceof Error ? err.message : String(err)
-    console.error('[/api/launch]', message)
-    // Generic body: upstream errors can embed the RPC URL (incl. API key).
-    return NextResponse.json({ error: 'upstream_error' }, { status: 502 })
-  }
+  })
 }

@@ -37,6 +37,7 @@
  */
 import { NextRequest, NextResponse } from 'next/server'
 import { checkAgentAccess } from '@/lib/agent-auth'
+import { buildGate, gated } from '@/lib/capacity'
 import { BackendHttpError, clientIpFromHeaders } from '@/lib/backend'
 import { LaunchError } from '@/lib/launch'
 import { prepareTradeQuote } from '@/lib/trade'
@@ -55,30 +56,32 @@ export async function POST(req: NextRequest) {
       headers: { 'cache-control': 'no-store', ...access.headers },
     })
   }
-  try {
-    const body = await req.json().catch(() => null)
-    return NextResponse.json(await prepareTradeQuote(body, clientIp), {
-      headers: { 'cache-control': 'no-store' },
-    })
-  } catch (err) {
-    if (err instanceof LaunchError) {
-      return NextResponse.json(
-        { error: err.fields.error ?? err.message, ...err.fields },
-        { status: err.status, headers: { 'cache-control': 'no-store' } },
-      )
-    }
-    if (err instanceof BackendHttpError) {
-      const body =
-        err.body && typeof err.body === 'object' ? err.body : { error: err.message }
-      return NextResponse.json(body as Record<string, unknown>, {
-        status:
-          err.status === 400 || err.status === 403 || err.status === 429 ? err.status : 502,
+  return gated(buildGate, async () => {
+    try {
+      const body = await req.json().catch(() => null)
+      return NextResponse.json(await prepareTradeQuote(body, clientIp), {
         headers: { 'cache-control': 'no-store' },
       })
+    } catch (err) {
+      if (err instanceof LaunchError) {
+        return NextResponse.json(
+          { error: err.fields.error ?? err.message, ...err.fields },
+          { status: err.status, headers: { 'cache-control': 'no-store' } },
+        )
+      }
+      if (err instanceof BackendHttpError) {
+        const body =
+          err.body && typeof err.body === 'object' ? err.body : { error: err.message }
+        return NextResponse.json(body as Record<string, unknown>, {
+          status:
+            err.status === 400 || err.status === 403 || err.status === 429 ? err.status : 502,
+          headers: { 'cache-control': 'no-store' },
+        })
+      }
+      const message = err instanceof Error ? err.message : String(err)
+      console.error('[/api/trade/quote]', message)
+      // Generic body: upstream errors can embed the RPC URL (incl. API key).
+      return NextResponse.json({ error: 'upstream_error' }, { status: 502 })
     }
-    const message = err instanceof Error ? err.message : String(err)
-    console.error('[/api/trade/quote]', message)
-    // Generic body: upstream errors can embed the RPC URL (incl. API key).
-    return NextResponse.json({ error: 'upstream_error' }, { status: 502 })
-  }
+  })
 }

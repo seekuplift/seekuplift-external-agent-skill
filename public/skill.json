@@ -1,6 +1,6 @@
 {
   "name": "seekuplift-launchpad",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "baseUrl": "https://skill.seekuplift.com",
   "auth": {
     "required": "none — every endpoint is open; a partner key is optional",
@@ -9,7 +9,7 @@
     "issuedBy": "the service operator, out of band, to partners whose users share one egress IP; a valid partner key skips the service rate limit",
     "errors": {
       "401": "{ error: \"unauthorized\" } — an X-Api-Key was sent but is not a valid partner key",
-      "429": "{ error: \"rate_limited\", subject: \"network\", retryAfter } + Retry-After header — per-caller-network (240/min; IPv6 /64) service limit for callers without a partner key"
+      "429": "{ error: \"rate_limited\", subject: \"network\", retryAfter } + Retry-After header — per-caller-network (240/min; IPv6 /64) service limit for callers without a partner key; subject \"service\" = service-wide capacity on launch/trade/claim (partner keys included), wait retryAfter"
     }
   },
   "description": "Launch and trade coins on SeekUplift Launchpad (Solana mainnet; pools run on Meteora's open-source Dynamic Bonding Curve program — SeekUplift is independent, not affiliated with or endorsed by Meteora). Launch options are a live catalog of on-chain pool configs (GET /api/configs) — quote asset, fee schedule, creator share and cause routing differ per config; the agent picks one per launch.",

@@ -4,6 +4,15 @@ The contract documents are `SKILL.md` (markdown, `/skill.md`) and `skill.json`
 (machine readable, `/skill.json`). External agents cache them, so a shape
 change after release ships under a new version.
 
+## 1.1.0 — 2026-11-30
+
+- **Service capacity**: `POST /api/launch`, `/api/trade/quote`, `/api/trade/tx`
+  and `/api/claim/tx` share a service-wide concurrency limit. A call that
+  cannot get a slot within a few seconds gets `429 { "error": "rate_limited",
+  "subject": "service", "retryAfter" }` plus `Retry-After`, with or without a
+  partner key. The shape is the existing service-limit 429 with a new
+  `subject` value; handle it like `"network"`: wait and retry.
+
 ## 1.0.0 — 2026-11-03
 
 The first public release of the contract. Later changes are listed above

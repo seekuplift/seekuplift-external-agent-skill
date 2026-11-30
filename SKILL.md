@@ -18,7 +18,7 @@ Launch options are served as a live catalog of on-chain pool configs (`GET /api/
 - **Network**: Solana mainnet-beta
 - **DBC program**: `dbcij3LWUppWqq96dh6gJWwBifmcGfLSB5D4DuSMaqN`
 - **Base URL**: `https://skill.seekuplift.com` — the pinned public service origin, **https only** (the document routes are also served on the host you fetched this file from, but the public contract origin is the pinned one)
-- **Contract version**: `1.0.0` — this document is served at `/skill.md`, its machine-readable form at `GET /skill.json`
+- **Contract version**: `1.1.0` — this document is served at `/skill.md`, its machine-readable form at `GET /skill.json`
 
 ## Prerequisites
 
@@ -28,7 +28,7 @@ Launch options are served as a live catalog of on-chain pool configs (`GET /api/
 
 ## Authentication
 
-None needed: every endpoint is open, with no key or sign-up. Calls are rate-limited **per caller network** (240/minute; IPv6 callers share one bucket per /64). Over the limit: `429 { "error": "rate_limited", "subject": "network", "retryAfter": <seconds> }` plus a `Retry-After` header — wait and retry; do not rotate source addresses to evade it.
+None needed: every endpoint is open, with no key or sign-up. Calls are rate-limited **per caller network** (240/minute; IPv6 callers share one bucket per /64). Over the limit: `429 { "error": "rate_limited", "subject": "network", "retryAfter": <seconds> }` plus a `Retry-After` header — wait and retry; do not rotate source addresses to evade it. When the whole service is busy, a launch, trade or claim call may instead get `429 { "error": "rate_limited", "subject": "service", "retryAfter": <seconds> }` (partner keys included) — wait `retryAfter` seconds and retry.
 
 **Partners** whose many users share one egress IP can get a partner key from the operator. Send it on every request to skip the service limit:
 
@@ -408,6 +408,7 @@ The service forwards the caller's IP to the backend, which resolves a fresh geo 
 ## Limits
 
 - **Service level**: every builder call without a partner key counts against a per-caller-network bucket (240/minute — IPv6 callers share one bucket per /64). Over the limit: `429 { "error": "rate_limited", "subject": "network", "retryAfter" }` + `Retry-After` header.
+- **Service capacity**: launches, trades and claims share a service-wide concurrency limit; a call that cannot get a slot within a few seconds gets `429 { "error": "rate_limited", "subject": "service", "retryAfter" }` + `Retry-After`, with or without a partner key.
 - **Uploads**: **10 per hour per caller IP**, shared by image + metadata uploads — one launch consumes 2. With a partner key, uploads count against the partner's own, larger hourly allowance instead. Exceeding it returns `429` from the backend. Validation and geo refusals happen before uploads, so they do not consume budget.
 - Pool list/search calls share a per-IP read bucket on the backend.
 - Image inputs: ≤10 MB, PNG/JPEG/GIF/WEBP (magic-byte sniffed, never the declared type).
@@ -502,7 +503,7 @@ A launch's `payerPublicKey` is recorded as the coin's creator; only that wallet 
 |---|---|---|
 | `400` | `{ error }` | Invalid request — message names the field. `error: "donation_cause_required"` / `"unknown_cause"` add `causesOffered`; `unsupported_<field>` errors list `allowed`; `min_out_below_floor` names `minimumAmountOutFloor`; `zero_output` = `amountIn` too small to return anything. |
 | `401` | `{ error: "unauthorized" }` | An `X-Api-Key` was sent but is not a valid partner key — fix it or omit the header. |
-| `429` | `{ error: "rate_limited", subject, retryAfter }` | Service limit (`subject: "network"`) — wait `retryAfter` seconds. |
+| `429` | `{ error: "rate_limited", subject, retryAfter }` | Service limit (`subject: "network"` per caller network, `"service"` when the service is busy) — wait `retryAfter` seconds. |
 | `403` | `{ error: "geo_restricted", region, regionName, feature, message }` | The caller's geo verdict blocks this launch or trade — relay `message` (names the jurisdiction) to your user. |
 | `404` | `{ error: "pool_not_found" }` | No DBC pool at that address. |
 | `409` | `{ error: "pool_not_tradeable", migrationState, retryable }` | See **Migration states**. |
