@@ -23,9 +23,9 @@ Non-negotiables:
 Every unsigned trade and launch-first-buy transaction the agent API builds includes the incentive
 `TransferChecked`, at the rate the backend returns for that wallet.
 
-- Read `{ fee_bps, fee_owner }` from the backend's wallet-param terms variant. If it cannot be loaded,
+- Read `{ feeBps, feeOwner }` (camelCase) from the backend's wallet-param terms variant. If it cannot be loaded,
   use 40 bps (spec §3.1) and the configured owner; if no owner is configured at all, build without the
-  fee only when `fee_bps` is 0, otherwise fail with a retryable 503.
+  fee only when `feeBps` is 0, otherwise fail with a retryable 503.
 - Amounts and placement exactly per spec §3.2: buy fee from the entered amount (swap gets the rest);
   sell fee from slippage `min_out`, after the swap and before any WSOL close; for SOL buys, wrap the
   full amount and insert after wrap/`SyncNative`. Locate instructions; never blind prepend/append.
