@@ -1,6 +1,6 @@
 # Tickets: Incentive fee (external agent skill half)
 
-Status: filed 2026-12-05; nothing started.
+Status: filed 2026-12-05; IF-S-1 done 2026-12-07 on branch `incentive-fee`, unpushed.
 Source: spec `../docs/superpowers/specs/2026-12-05-incentive-fee-design.md` (workspace repo), F2, F14, §3.1–3.3.
 Effort index with every ticket and blocking edge: `../backend-rs-sql/tickets-incentive-fee.md`. This file
 holds IF-S-1.
@@ -18,7 +18,7 @@ Non-negotiables:
 
 ## IF-S-1: Agent API trades and launches carry the fee
 
-**Status:** ready-for-agent. **Blocked by:** IF-B-1 (terms contract; tests stub it).
+**Status:** filed 2026-12-05; IF-S-1 done 2026-12-07 on branch `incentive-fee`, unpushed.
 
 Every unsigned trade and launch-first-buy transaction the agent API builds includes the incentive
 `TransferChecked`, at the rate the backend returns for that wallet.
