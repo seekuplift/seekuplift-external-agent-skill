@@ -35,6 +35,7 @@ import {
   netOfTransferFee,
 } from './transfer-fee.ts'
 import { fetchVanityMint } from './vanity-mint.ts'
+import { LaunchError } from './errors.ts'
 import {
   incentiveFeeAmount,
   spliceIncentiveFeeTransfer,
@@ -280,8 +281,12 @@ export async function buildLaunchTx(
   const firstBuySwapAtoms =
     firstBuyAtoms && firstBuyAtoms > 0n ? firstBuyAtoms - incentiveFeeAtoms : firstBuyAtoms
   if (firstBuyAtoms && firstBuyAtoms > 0n && (!firstBuySwapAtoms || firstBuySwapAtoms <= 0n)) {
-    throw new Error(
+    // A caller-input refusal, not an upstream failure: the typed LaunchError
+    // surfaces as the launch route's 400 instead of a bare 502.
+    throw new LaunchError(
       `first buy ${firstBuyAtoms} is too small: the incentive fee consumes it entirely`,
+      400,
+      { error: 'zero_output' },
     )
   }
 

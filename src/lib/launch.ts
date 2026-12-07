@@ -72,21 +72,12 @@ import {
   type FetchIncentiveFeeTerms,
 } from './incentive-fee.ts'
 
-/** A refusal with an HTTP status and optional structured error fields. */
-export class LaunchError extends Error {
-  readonly status: number
-  readonly fields: Record<string, unknown>
-  constructor(
-    message: string,
-    status = 400,
-    fields: Record<string, unknown> = {},
-  ) {
-    super(message)
-    this.name = 'LaunchError'
-    this.status = status
-    this.fields = fields
-  }
-}
+import { LaunchError } from './errors.ts'
+
+// Canonical import path stays `./launch.ts` for the routes/orchestration
+// modules; the class itself lives in the leaf `./errors.ts` so builders
+// launch.ts depends on (dbc-launch.ts) can raise it without a cycle.
+export { LaunchError } from './errors.ts'
 
 /** The geo refusal — mirrors the backend's `geo_restricted` error body. */
 export class GeoRestrictedError extends LaunchError {

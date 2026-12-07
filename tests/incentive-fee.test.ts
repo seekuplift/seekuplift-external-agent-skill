@@ -733,6 +733,37 @@ describe('buildLaunchTx first-buy incentive fee', () => {
     assert.equal(transferCheckedIxs(tx).length, 0)
   })
 
+  // S5: a first buy the fee consumes entirely is a caller-input problem
+  // (the amount is too small), not an upstream failure — it must surface as
+  // the launch route's typed 400, not a bare Error the route maps to a 502.
+  it('a first buy the fee consumes entirely is a LaunchError with status 400', async () => {
+    const { LaunchError } = await import('../src/lib/launch.ts')
+    const { Keypair } = await import('@solana/web3.js')
+    const mintKeypair = Keypair.generate()
+    await assert.rejects(
+      buildLaunchTx(
+        {
+          ...baseParams,
+          quoteMint: SKR_MINT.toString(),
+          firstBuyAtoms: 1_000_000n,
+          // The terms resolution caps served rates at 45 bps, but the build
+          // is the last line of defense: at 10_000 bps the fee IS the input.
+          incentive: { bps: 10_000, owner: FEE_OWNER.toString(), quoteDecimals: 6, quoteTokenProgram: SPL_TOKEN_PROGRAM_ID },
+        },
+        {
+          connection,
+          client: makeLaunchClient(() => mimicLaunchFirstBuyTx({ quoteSol: false, wrapAmount: 0n, mintSigner: mintKeypair.publicKey })) as never,
+          generateMint: async () => mintKeypair,
+        },
+      ),
+      (err: unknown) => {
+        assert.ok(err instanceof LaunchError, `expected LaunchError, got ${err}`)
+        assert.equal(err.status, 400)
+        return true
+      },
+    )
+  })
+
   it('no incentive param → no transfer instruction, no response field', async () => {
     const { Keypair } = await import('@solana/web3.js')
     const mintKeypair = Keypair.generate()
