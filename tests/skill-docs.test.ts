@@ -252,6 +252,11 @@ describe('the deploy docs match the incentive-fee semantics (S1/S3)', () => {
       /above 45 bps/,
       'the S2 rule (a served rate above 45 bps falls back to 40 bps on the first configured owner) is externally observable and undocumented',
     )
+    assert.match(
+      entry,
+      /transaction_too_large/,
+      'the launch builder can fail with 500 transaction_too_large (over the 1,232-byte wire ceiling) — externally observable and undocumented',
+    )
   })
 })
 

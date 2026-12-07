@@ -31,7 +31,10 @@ change after release ships under a new version.
   paying an unreviewed wallet — wait and retry; the fee is never silently
   dropped. A served rate above 45 bps (or a non-integer rate) counts as a
   failed terms load: the fallback charges 40 bps to the first configured
-  owner.
+  owner. One launch-only failure shape is new: `500 { "error":
+  "transaction_too_large" }` when the built transaction would exceed the
+  1,232-byte wire ceiling — a build defect, not something the caller can
+  fix; report it rather than retrying.
   Two behavioral notes: a partial-fill buy (graduation crossing, nonzero
   `amountLeft`) is charged on the input the curve actually consumed, not
   the full entered amount; and no fee applies on pools whose quote mint is
