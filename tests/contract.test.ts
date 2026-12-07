@@ -18,6 +18,9 @@
  * Run with: `node --test tests/` (or `npm test`)
  */
 import { strict as assert } from 'node:assert'
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import { dirname, join } from 'node:path'
 import { describe, it, beforeEach, afterEach } from 'node:test'
 import { Connection, PublicKey, Transaction } from '@solana/web3.js'
 import type { DynamicBondingCurveClient } from '@meteora-ag/dynamic-bonding-curve-sdk'
@@ -360,6 +363,23 @@ async function tradeDeps(): Promise<TradeDeps> {
     fetchPoolMetadata: async () => ({ launchType: 'meme' }),
   }
 }
+
+describe('contract — launch route response shape (source pin)', () => {
+  // The route handlers cannot be imported under `node --test` (`next/server`
+  // is not extension-resolvable there), so the response field list is pinned
+  // at the source level: prepareLaunch returns incentiveFee with every
+  // first-buy launch (contract 1.2.0) and the route must not drop it.
+  it('the launch route surfaces incentiveFee in its response', () => {
+    const src = readFileSync(
+      join(dirname(fileURLToPath(import.meta.url)), '../src/app/api/launch/route.ts'),
+      'utf8',
+    )
+    assert.ok(
+      /result\.incentiveFee/.test(src),
+      'src/app/api/launch/route.ts drops incentiveFee — the contract (1.2.0) returns it on every first-buy launch',
+    )
+  })
+})
 
 describe('contract — trade quote over the recorded backend fixture', () => {
   it('returns the documented quote fields', async () => {

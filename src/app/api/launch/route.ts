@@ -71,6 +71,9 @@ export async function POST(req: NextRequest) {
           quoteSymbol: result.quoteSymbol,
           quoteDecimals: result.quoteDecimals,
           firstBuyAtoms: result.firstBuyAtoms,
+          // Contract 1.2.0: present whenever the launch has a first buy —
+          // `{ bps, amount, quoteMint }`, amount "0" when no fee applies.
+          ...(result.incentiveFee ? { incentiveFee: result.incentiveFee } : {}),
           lastValidBlockHeight: result.lastValidBlockHeight,
           ...(result.mintVanity !== undefined ? { mintVanity: result.mintVanity } : {}),
           ...(result.donationDefaulted ? { donationDefaulted: result.donationDefaulted } : {}),
