@@ -261,8 +261,47 @@ describe('resolveIncentiveFee', () => {
   it('uses the backend terms when they load', async () => {
     const resolved = await resolveIncentiveFee('w', null, {
       fetchTerms: async () => ({ feeBps: 45, feeOwner: FEE_OWNER.toString() }),
+      configuredOwners: [FEE_OWNER.toString()],
     })
     assert.deepEqual(resolved, { bps: 45, owner: FEE_OWNER.toString(), source: 'terms' })
+  })
+
+  // S3 (spec §3.1): the served fee destination must be an allowlisted owner
+  // — a compromised backend must not redirect user fees. A positive-rate
+  // terms read whose feeOwner is not in INCENTIVE_FEE_OWNERS refuses with
+  // IncentiveFeeUnavailableError (the callers' retryable 503), NEVER a
+  // charge to the unverifiable owner and never the silent fallback.
+  it('a served owner outside INCENTIVE_FEE_OWNERS refuses with IncentiveFeeUnavailableError', async () => {
+    await assert.rejects(
+      resolveIncentiveFee('w', null, {
+        fetchTerms: async () => ({ feeBps: 45, feeOwner: OWNER.toString() }),
+        configuredOwners: [FEE_OWNER.toString()],
+      }),
+      (err: unknown) => err instanceof IncentiveFeeUnavailableError,
+    )
+  })
+
+  it('an empty owner allowlist refuses every positive-rate served owner', async () => {
+    await assert.rejects(
+      resolveIncentiveFee('w', null, {
+        fetchTerms: async () => ({ feeBps: 45, feeOwner: FEE_OWNER.toString() }),
+        configuredOwners: [],
+      }),
+      (err: unknown) => err instanceof IncentiveFeeUnavailableError,
+    )
+  })
+
+  it('the allowlist is not consulted at a zero rate or a null owner', async () => {
+    for (const terms of [
+      { feeBps: 0, feeOwner: OWNER.toString() },
+      { feeBps: 45, feeOwner: null },
+    ]) {
+      const resolved = await resolveIncentiveFee('w', null, {
+        fetchTerms: async () => terms,
+        configuredOwners: [],
+      })
+      assert.deepEqual(resolved, { bps: 0, owner: null, source: 'none' })
+    }
   })
 
   it('feeBps 0 or a null owner means NO fee — even with a fallback configured', async () => {
@@ -949,6 +988,31 @@ describe('prepareTradeTx — incentive fee (IF-S-1)', () => {
         return true
       },
     )
+  })
+
+  it('a served owner outside INCENTIVE_FEE_OWNERS is a retryable 503, no transaction built', async () => {
+    const deps = tradeDeps({
+      quoteMint: SKR_MINT,
+      quoteSymbol: 'SKR',
+      quoteDecimals: 6,
+      sell: false,
+      terms: { feeBps: 45, feeOwner: OWNER.toString() }, // not in incentiveFeeOwners
+    }) as never
+    await assert.rejects(
+      prepareTradeTx(
+        { poolAddress: TRADE_POOL, ownerPublicKey: OWNER.toString(), side: 'buy', amountIn: '1000000' },
+        null,
+        deps,
+      ),
+      (err: unknown) => {
+        assert.ok(err instanceof TradeError, `expected TradeError, got ${err}`)
+        assert.equal(err.status, 503)
+        assert.equal(err.fields.error, 'incentive_fee_unavailable')
+        assert.equal(err.fields.retryable, true)
+        return true
+      },
+    )
+    assert.equal(recordedSwapInputs.length, 0, 'no swap was built')
   })
 
   it('SOL buy end-to-end: reduced input, patched wrap, correct position and amount', async () => {

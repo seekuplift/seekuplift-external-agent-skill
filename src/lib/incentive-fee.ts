@@ -170,17 +170,15 @@ export async function resolveIncentiveFee(
   } = {},
 ): Promise<ResolvedIncentiveFee> {
   const fetchTerms = options.fetchTerms ?? fetchIncentiveFeeTerms
+  const configuredOwners = options.configuredOwners ?? []
+  let terms: IncentiveFeeTerms
   try {
     // The shape validation runs here — not only inside the default fetch —
     // so a malformed or out-of-range rate can never charge however the
     // terms were produced. `parseTermsShape` throws → the fallback path.
-    const terms = parseTermsShape(await fetchTerms(wallet, clientIp))
-    if (terms.feeBps === 0 || terms.feeOwner == null) {
-      return { bps: 0, owner: null, source: 'none' }
-    }
-    return { bps: terms.feeBps, owner: terms.feeOwner, source: 'terms' }
+    terms = parseTermsShape(await fetchTerms(wallet, clientIp))
   } catch (err) {
-    const owner = options.configuredOwners?.[0] ?? null
+    const owner = configuredOwners[0] ?? null
     if (!owner) {
       throw new IncentiveFeeUnavailableError(
         'terms fetch failed and INCENTIVE_FEE_OWNERS is not configured',
@@ -193,6 +191,21 @@ export async function resolveIncentiveFee(
     )
     return { bps: INCENTIVE_FEE_FALLBACK_BPS, owner, source: 'fallback' }
   }
+  if (terms.feeBps === 0 || terms.feeOwner == null) {
+    return { bps: 0, owner: null, source: 'none' }
+  }
+  // Spec §3.1: the served destination must be an allowlisted owner — a
+  // compromised backend must not redirect user fees, so the build REFUSES
+  // (the callers surface a retryable 503), exactly as the app refuses to
+  // build or sign. It never falls back either: a redirect attempt is a
+  // compromise signal, not a terms outage. The zero-rate/null-owner cases
+  // above stay allowlist-free: they charge nothing.
+  if (!configuredOwners.includes(terms.feeOwner)) {
+    throw new IncentiveFeeUnavailableError(
+      'the served fee owner is not in INCENTIVE_FEE_OWNERS — refusing to build (a compromised backend must not redirect fees)',
+    )
+  }
+  return { bps: terms.feeBps, owner: terms.feeOwner, source: 'terms' }
 }
 
 /** `floor(base × bps / 10_000)` — integer base units of the quote mint. */
