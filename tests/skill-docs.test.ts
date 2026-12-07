@@ -159,13 +159,14 @@ describe('the prod-indexed config key', () => {
 })
 
 describe('versioning', () => {
-  it('the documents declare 1.1.0 at the unversioned paths and the changelog has every entry', () => {
+  it('the documents declare 1.2.0 at the unversioned paths and the changelog has every entry', () => {
     const json = JSON_DOC()
-    assert.equal(json.version, '1.1.0')
+    assert.equal(json.version, '1.2.0')
     assert.equal(json.docs.markdown, '/skill.md')
     assert.equal(json.docs.json, '/skill.json')
     assert.equal(json.docs.changelog, '/CHANGELOG.md')
-    assert.ok(MD().includes('**Contract version**: `1.1.0`'), 'SKILL.md does not declare 1.1.0')
+    assert.ok(MD().includes('**Contract version**: `1.2.0`'), 'SKILL.md does not declare 1.2.0')
+    assert.match(CHANGELOG(), /^## 1\.2\.0\b/m)
     assert.match(CHANGELOG(), /^## 1\.1\.0\b/m)
     assert.match(CHANGELOG(), /^## 1\.0\.0\b/m)
   })

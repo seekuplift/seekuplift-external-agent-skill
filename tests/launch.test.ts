@@ -196,6 +196,9 @@ function launchDeps(
       milestonesEnabled: false,
     }),
     ...stubDeps(log),
+    // IF-S-1: default terms are the pre-rollout zero rate — no fee. The
+    // incentive-fee scenarios live in incentive-fee.test.ts and override this.
+    fetchIncentiveFeeTerms: async () => ({ feeBps: 0, feeOwner: null }),
     ...extra,
   }
 }

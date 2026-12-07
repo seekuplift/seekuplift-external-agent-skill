@@ -4,6 +4,21 @@ The contract documents are `SKILL.md` (markdown, `/skill.md`) and `skill.json`
 (machine readable, `/skill.json`). External agents cache them, so a shape
 change after release ships under a new version.
 
+## 1.2.0 — 2026-12-09
+
+- **Incentive fee (additive)**: every unsigned trade and launch-first-buy
+  transaction now carries the referral incentive fee as a token transfer of
+  quote-asset atoms to the incentive owner. Responses gain an additive
+  `incentiveFee: { bps, amount, quoteMint }` field on `POST /api/trade/tx`
+  (always) and `POST /api/launch` (when the launch has a first buy). On a
+  **buy** the swap input is `amountIn`/`firstBuyAtoms` minus the fee — the
+  signer still spends exactly the entered amount; on a **sell** the transfer
+  comes after the swap, before any SOL unwrap. `amount: "0"` means no fee
+  applies (the pre-rollout backend terms are rate 0, so until rollout every
+  transaction is byte-identical to 1.1.0). No request shapes change; agents
+  that ignore the field keep working, but the spend their user confirms
+  already includes the fee.
+
 ## 1.1.0 — 2026-11-30
 
 - **Service capacity**: `POST /api/launch`, `/api/trade/quote`, `/api/trade/tx`

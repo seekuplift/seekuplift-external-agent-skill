@@ -103,3 +103,16 @@ function parseBase58List(raw: string | undefined): string[] {
 export function getDonationClaimAuthorities(): string[] {
   return parseBase58List(process.env.DONATION_CLAIM_AUTHORITIES)
 }
+
+/**
+ * Incentive-fee fallback owners (IF-S-1) — the incentive wallet owner(s)
+ * this service may fall back to, mirroring the app's
+ * `EXPO_PUBLIC_INCENTIVE_FEE_OWNERS` allowlist (spec §3.1). Comma-separated
+ * base58 pubkeys, read at call time. Used ONLY when the backend's terms
+ * endpoint cannot be loaded: the build then charges the spec's 40 bps
+ * fallback to the FIRST entry. Unset → a failed terms read fails the build
+ * with a retryable 503. Update whenever the incentive owner changes.
+ */
+export function getIncentiveFeeOwners(): string[] {
+  return parseBase58List(process.env.INCENTIVE_FEE_OWNERS)
+}

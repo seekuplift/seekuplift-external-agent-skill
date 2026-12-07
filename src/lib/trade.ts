@@ -35,6 +35,14 @@ import {
   type TradeClientDeps,
 } from './dbc-trade.ts'
 import type { DbcPoolMigrationState } from './dbc-migration.ts'
+import { getIncentiveFeeOwners } from './config.ts'
+import {
+  incentiveFeeAmount,
+  IncentiveFeeUnavailableError,
+  resolveIncentiveFee,
+  type FetchIncentiveFeeTerms,
+  type ResolvedIncentiveFee,
+} from './incentive-fee.ts'
 
 /** A trade-path refusal with an HTTP status and structured error fields. */
 export class TradeError extends LaunchError {
@@ -87,6 +95,51 @@ export type TradeDeps = TradeClientDeps & {
   ) => Promise<PoolMetadata | null>
   /** Extra deps forwarded to `getMobileConfigContext` (its fetch, clock). */
   catalogDeps?: CatalogDeps
+  /** IF-S-1 test seam: the backend incentive-fee terms read. */
+  fetchIncentiveFeeTerms?: FetchIncentiveFeeTerms
+  /** IF-S-1 test seam: override the configured fallback owners. */
+  incentiveFeeOwners?: readonly string[]
+}
+
+/**
+ * IF-S-1: resolve the wallet's incentive-fee rate and destination. A failed
+ * terms read falls back to the spec's 40 bps and the first configured owner;
+ * with no owner configured at all the build refuses as a retryable 503 —
+ * a fee the operator cannot route must not be silently dropped.
+ */
+export async function resolveTradeIncentiveFee(
+  wallet: string,
+  clientIp: string | null,
+  deps: Pick<TradeDeps, 'fetchIncentiveFeeTerms' | 'incentiveFeeOwners'>,
+): Promise<ResolvedIncentiveFee> {
+  try {
+    return await resolveIncentiveFee(wallet, clientIp, {
+      ...(deps.fetchIncentiveFeeTerms ? { fetchTerms: deps.fetchIncentiveFeeTerms } : {}),
+      configuredOwners: deps.incentiveFeeOwners ?? getIncentiveFeeOwners(),
+    })
+  } catch (err) {
+    if (err instanceof IncentiveFeeUnavailableError) {
+      throw new TradeError(
+        'Incentive-fee terms are unavailable — retry shortly',
+        503,
+        { error: 'incentive_fee_unavailable', retryable: true },
+      )
+    }
+    throw err
+  }
+}
+
+/** The additive response field (spec §3.1/F2): what the transaction charges. */
+export function incentiveFeeResponse(
+  resolved: ResolvedIncentiveFee,
+  feeAmount: bigint,
+  quoteMint: string,
+): { bps: number; amount: string; quoteMint: string } {
+  return {
+    bps: resolved.owner ? resolved.bps : 0,
+    amount: feeAmount.toString(),
+    quoteMint,
+  }
 }
 
 function asTrimmedString(value: unknown): string | null {
@@ -266,6 +319,14 @@ export type TradeQuoteResult = {
   amountLeft: string
   amountIn: string
   slippageBps: number
+  /**
+   * IF-S-1: present when the request carried `ownerPublicKey` — the fee the
+   * built transaction would charge at this wallet's rate. On a buy the
+   * quote above already reflects the reduced input the swap receives
+   * (`amountIn − incentiveFee.amount`); on a sell the fee comes out of the
+   * proceeds after the swap and the quote is unchanged.
+   */
+  incentiveFee?: { bps: number; amount: string; quoteMint: string }
   poolInfo: ReturnType<typeof poolInfoForApi>
 }
 
@@ -276,11 +337,42 @@ export async function prepareTradeQuote(
   deps: TradeDeps = {},
 ): Promise<TradeQuoteResult> {
   const { poolAddress, side, amountIn, slippageBps } = parseTradeBody(rawBody)
+  // IF-S-1: optional — when the caller names the trading wallet the quote
+  // applies that wallet's incentive-fee rate, so a buy's floor matches the
+  // reduced input the built swap will actually receive.
+  const ownerInput = asTrimmedString((rawBody as Record<string, unknown>)?.ownerPublicKey)
+  let ownerAddress: string | null = null
+  if (ownerInput) {
+    try {
+      new PublicKey(ownerInput)
+    } catch {
+      throw new TradeError('ownerPublicKey is not a valid Solana address')
+    }
+    ownerAddress = ownerInput
+  }
   const { read } = await loadTradeContext(poolAddress, clientIp, deps)
   // buy = quote→base (swapBaseForQuote: false), sell = base→quote (true)
+  const swapBaseForQuote = side === 'sell'
+  let quoteAmountIn = amountIn
+  let incentive: ResolvedIncentiveFee | null = null
+  let buyFee = 0n
+  if (ownerAddress) {
+    incentive = await resolveTradeIncentiveFee(ownerAddress, clientIp, deps)
+    if (!swapBaseForQuote && incentive.owner) {
+      buyFee = incentiveFeeAmount(amountIn, incentive.bps)
+      quoteAmountIn = amountIn - buyFee
+      if (quoteAmountIn <= 0n) {
+        throw new TradeError(
+          `amountIn ${amountIn} is too small: the incentive fee consumes it entirely`,
+          400,
+          { error: 'zero_output' },
+        )
+      }
+    }
+  }
   const quote = await read.quote({
-    swapBaseForQuote: side === 'sell',
-    amountIn,
+    swapBaseForQuote,
+    amountIn: quoteAmountIn,
     slippageBps,
   })
   return {
@@ -291,6 +383,17 @@ export async function prepareTradeQuote(
     amountLeft: quote.amountLeft.toString(),
     amountIn: amountIn.toString(),
     slippageBps,
+    ...(incentive
+      ? {
+          incentiveFee: incentiveFeeResponse(
+            incentive,
+            swapBaseForQuote
+              ? incentiveFeeAmount(quote.minimumAmountOut, incentive.bps)
+              : buyFee,
+            read.poolInfo.quoteMint,
+          ),
+        }
+      : {}),
     poolInfo: poolInfoForApi(read),
   }
 }
@@ -299,8 +402,11 @@ export type TradeTxResult = {
   transaction: string
   amountIn: string
   minimumAmountOut: string
-  /** The fresh quote the floor was computed from — always present. */
-  quote: Omit<TradeQuoteResult, 'poolInfo'>
+  /** The fresh quote the floor was computed from — always present. On a buy
+   *  it is quoted on the swap's reduced input (`amountIn` − the fee). */
+  quote: Omit<TradeQuoteResult, 'poolInfo' | 'incentiveFee'>
+  /** IF-S-1: the incentive fee the transaction carries, in quote atoms. */
+  incentiveFee: { bps: number; amount: string; quoteMint: string }
   poolInfo: ReturnType<typeof poolInfoForApi>
   /** Expiry bound from the tx's getLatestBlockhash read — see SKILL.md's
    *  submit protocol (prove an unlanded send before rebuilding). */
@@ -329,12 +435,30 @@ export async function prepareTradeTx(
 
   const { read } = await loadTradeContext(poolAddress, clientIp, deps)
   const swapBaseForQuote = side === 'sell'
+
+  // IF-S-1: resolve the wallet's rate before quoting — on a buy the swap
+  // receives `amountIn − fee`, so the floor must be quoted on the reduced
+  // input the swap actually executes with. A failed terms read falls back
+  // to 40 bps on the configured owner; no owner at all is a retryable 503.
+  const incentive = await resolveTradeIncentiveFee(ownerAddress, clientIp, deps)
+  const buyFee = !swapBaseForQuote && incentive.owner
+    ? incentiveFeeAmount(amountIn, incentive.bps)
+    : 0n
+  const swapAmountIn = amountIn - buyFee
+  if (swapAmountIn <= 0n) {
+    throw new TradeError(
+      `amountIn ${amountIn} is too small: the incentive fee consumes it entirely`,
+      400,
+      { error: 'zero_output' },
+    )
+  }
+
   // TB-S-3: the output floor is ALWAYS recomputed from a fresh quote at the
   // request's slippage — never taken verbatim from the caller. A supplied
   // `minimumAmountOut` may only TIGHTEN the floor (higher = the caller
   // demands more output); anything below the computed floor — including "0",
   // which used to disable slippage protection — is a 400 naming the floor.
-  const result = await read.quote({ swapBaseForQuote, amountIn, slippageBps })
+  const result = await read.quote({ swapBaseForQuote, amountIn: swapAmountIn, slippageBps })
   // A zero quote has a zero floor: the tx would spend amountIn for nothing.
   if (result.amountOut <= 0n) {
     throw new TradeError(
@@ -369,13 +493,41 @@ export async function prepareTradeTx(
     slippageBps,
   }
 
+  // IF-S-1: the sell fee is on the FINAL minimum output — including a
+  // caller-tightened floor — transferred after the swap; the buy fee came
+  // out of the entered amount above and the swap receives the rest.
+  const feeAmount = incentive.owner
+    ? swapBaseForQuote
+      ? incentiveFeeAmount(minimumAmountOut, incentive.bps)
+      : buyFee
+    : 0n
+  if (feeAmount > 0n && !read.poolInfo.quoteTokenProgram) {
+    throw new TradeError(
+      `Cannot apply the incentive fee: the quote mint's token program is unknown`,
+      502,
+      { error: 'upstream_error' },
+    )
+  }
+
   const { transaction, lastValidBlockHeight } = await buildDbcSwapTx(
     {
       poolAddress: read.poolInfo.poolAddress,
       ownerAddress,
       swapBaseForQuote,
-      amountIn,
+      amountIn: swapAmountIn,
       minimumAmountOut,
+      ...(feeAmount > 0n && incentive.owner
+        ? {
+            incentive: {
+              feeAmount,
+              feeOwner: incentive.owner,
+              quoteMint: read.poolInfo.quoteMint,
+              quoteDecimals: read.poolInfo.quoteDecimals,
+              quoteTokenProgram: read.poolInfo.quoteTokenProgram!,
+              ...(!swapBaseForQuote ? { wrapFullAmount: amountIn } : {}),
+            },
+          }
+        : {}),
     },
     deps,
   )
@@ -384,6 +536,7 @@ export async function prepareTradeTx(
     amountIn: amountIn.toString(),
     minimumAmountOut: minimumAmountOut.toString(),
     quote,
+    incentiveFee: incentiveFeeResponse(incentive, feeAmount, read.poolInfo.quoteMint),
     poolInfo: poolInfoForApi(read),
     lastValidBlockHeight,
   }

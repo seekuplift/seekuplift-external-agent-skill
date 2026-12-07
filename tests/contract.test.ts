@@ -174,6 +174,8 @@ function launchDeps(
     },
     // The REAL buildLaunchTx on the fake SDK client + connection.
     buildTxDeps: realBuildDeps(captured),
+    // IF-S-1: default terms are the pre-rollout zero rate — no fee.
+    fetchIncentiveFeeTerms: async () => ({ feeBps: 0, feeOwner: null }),
     ...extra,
   }
 }

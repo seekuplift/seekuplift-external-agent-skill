@@ -35,6 +35,10 @@ import {
   netOfTransferFee,
 } from './transfer-fee.ts'
 import { fetchVanityMint } from './vanity-mint.ts'
+import {
+  incentiveFeeAmount,
+  spliceIncentiveFeeTransfer,
+} from './incentive-fee.ts'
 
 /**
  * Static worst-case CU limit for a DBC `createPool` (app constant
@@ -98,6 +102,20 @@ export type BuildLaunchTxParams = {
   /** The caller's validated IP, forwarded to the backend mint-keypair
    *  endpoint so its per-network limit applies to the agent. */
   clientIp?: string | null
+  /**
+   * IF-S-1: the incentive fee on the first buy (spec §3.2 — a first buy is
+   * charged exactly as a normal buy): `floor(firstBuyAtoms × bps / 10_000)`
+   * comes out of the entered amount, the swap receives the rest, and one
+   * `TransferChecked` lands before the swap — after the wrap/`SyncNative`
+   * on a SOL-quoted config, with the wrap patched up to the full entered
+   * amount. Omit (or `bps` 0) for no fee.
+   */
+  incentive?: {
+    bps: number
+    owner: string
+    quoteDecimals: number
+    quoteTokenProgram: string
+  }
 }
 
 export type LaunchTxResult = {
@@ -115,6 +133,9 @@ export type LaunchTxResult = {
    *  blockhash — the agent needs it to prove a sent tx can no longer land
    *  before rebuilding (a rebuild mints a NEW mint + pool). */
   lastValidBlockHeight: number
+  /** IF-S-1: the incentive fee the first buy carries — present only when a
+   *  first buy was built with the fee applied. */
+  incentiveFee?: { bps: number; amount: string; quoteMint: string }
 }
 
 /**
@@ -209,6 +230,7 @@ export async function buildLaunchTx(
     firstBuySlippageBps = FIRST_BUY_DEFAULT_SLIPPAGE_BPS,
     mintPublicKey,
     clientIp = null,
+    incentive,
   } = params
   const connection = deps.connection ?? getConnection()
   const client = deps.client ?? getDbcClient()
@@ -248,8 +270,25 @@ export async function buildLaunchTx(
     ...(tokenBadge ? { tokenBadge } : {}),
   }
 
+  // IF-S-1: the first buy is charged exactly as a normal buy — the fee comes
+  // out of the entered atoms and the swap receives the rest (spec §3.2), so
+  // the opening-curve floor quote must run on the REDUCED amount too.
+  const incentiveFeeAtoms =
+    firstBuyAtoms && firstBuyAtoms > 0n && incentive && incentive.bps > 0
+      ? incentiveFeeAmount(firstBuyAtoms, incentive.bps)
+      : 0n
+  const firstBuySwapAtoms =
+    firstBuyAtoms && firstBuyAtoms > 0n ? firstBuyAtoms - incentiveFeeAtoms : firstBuyAtoms
+  if (firstBuyAtoms && firstBuyAtoms > 0n && (!firstBuySwapAtoms || firstBuySwapAtoms <= 0n)) {
+    throw new Error(
+      `first buy ${firstBuyAtoms} is too small: the incentive fee consumes it entirely`,
+    )
+  }
+
   let tx: Transaction
-  if (firstBuyAtoms && firstBuyAtoms > 0n) {
+  let firstBuyBuilt = false
+  if (firstBuySwapAtoms && firstBuySwapAtoms > 0n) {
+    firstBuyBuilt = true
     // DD-S-2: the first buy used to ship `minimumAmountOut: 1` — no floor at
     // all. Now the floor comes from a simulated quote on the pool's opening
     // state, discounted by firstBuySlippageBps.
@@ -257,18 +296,33 @@ export async function buildLaunchTx(
       client,
       connection,
       config,
-      firstBuyAtoms,
+      firstBuySwapAtoms,
       firstBuySlippageBps,
     )
     tx = await client.creator.createPoolWithFirstBuy({
       createPoolParam,
       firstBuyParam: {
         buyer: payer,
-        buyAmount: toBN(firstBuyAtoms),
+        buyAmount: toBN(firstBuySwapAtoms),
         minimumAmountOut: toBN(minimumAmountOut),
         referralTokenAccount: null,
       },
     })
+    // IF-S-1: splice BEFORE the budget estimation and the mint signature —
+    // both must see the final instruction set. On a SOL-quoted config the
+    // wrap is patched up to the full entered amount (fee included).
+    if (incentiveFeeAtoms > 0n && incentive) {
+      spliceIncentiveFeeTransfer(tx, {
+        side: 'buy',
+        owner: payer,
+        quoteMint: new PublicKey(quoteMint),
+        quoteTokenProgram: new PublicKey(incentive.quoteTokenProgram),
+        quoteDecimals: incentive.quoteDecimals,
+        feeOwner: new PublicKey(incentive.owner),
+        feeAmount: incentiveFeeAtoms,
+        wrapPatch: { reducedAmount: firstBuySwapAtoms, fullAmount: firstBuyAtoms! },
+      })
+    }
   } else {
     tx = await client.creator.createPool(createPoolParam)
   }
@@ -305,5 +359,8 @@ export async function buildLaunchTx(
     ...(mintVanity !== undefined ? { mintVanity } : {}),
     poolAddress,
     lastValidBlockHeight,
+    ...(firstBuyBuilt && incentive
+      ? { incentiveFee: { bps: incentive.bps, amount: incentiveFeeAtoms.toString(), quoteMint } }
+      : {}),
   }
 }

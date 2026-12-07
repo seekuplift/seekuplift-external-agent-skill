@@ -18,7 +18,7 @@ Launch options are served as a live catalog of on-chain pool configs (`GET /api/
 - **Network**: Solana mainnet-beta
 - **DBC program**: `dbcij3LWUppWqq96dh6gJWwBifmcGfLSB5D4DuSMaqN`
 - **Base URL**: `https://skill.seekuplift.com` — the pinned public service origin, **https only** (the document routes are also served on the host you fetched this file from, but the public contract origin is the pinned one)
-- **Contract version**: `1.1.0` — this document is served at `/skill.md`, its machine-readable form at `GET /skill.json`
+- **Contract version**: `1.2.0` — this document is served at `/skill.md`, its machine-readable form at `GET /skill.json`
 
 ## Prerequisites
 
@@ -220,6 +220,8 @@ Uploads image + metadata through the backend proxy and builds the launch transac
 }
 ```
 
+`incentiveFee` (contract 1.2.0) is present when the launch has a first buy: `{ "bps": 45, "amount": "4500", "quoteMint": "<base58>" }` — the referral incentive fee the first-buy **already carries** as a token transfer inside the same transaction (the swap input is `firstBuyAtoms` minus this fee; the payer still spends exactly `firstBuyAtoms`). `amount: "0"` means no fee applies. Show it as part of the spend; never adjust amounts yourself.
+
 `firstBuyAtoms` is `null` when the launch has no first buy. `quoteMint`/`quoteSymbol`/`quoteDecimals` are the chosen config's quote asset — `firstBuyAtoms` (and the first-buy amount in the transaction) is denominated in it. `mintVanity` is present only when the service generated the mint: `true` = the address is a vanity address ending in `up`, `false` = the vanity service was unavailable and the mint is a plain random address (the `note` says so; the launch is otherwise identical). `lastValidBlockHeight` (optional) is the expiry bound from the same blockhash read — keep it for the **submit protocol** below.
 
 **Errors**: `400 { error }` validation (incl. `donation_cause_required` / `unknown_cause` with `causesOffered`); `409 { error: "mint_already_exists", mintAddress }` the `mintPublicKey` you sent already has an on-chain account — if it is your launched coin, do not relaunch; `403 { error: "geo_restricted", region, regionName, feature, message }`; `429` upload rate limit (see **Limits**); `502 { error: "upstream_error" }` upstream failure.
@@ -310,9 +312,12 @@ Builds the unsigned swap transaction.
   "minimumAmountOut": "…",
   "quote": { "amountOut": "…", "minimumAmountOut": "…", "baseTransferFeeAtomics": "…", "consumedInput": "…", "amountLeft": "…", "amountIn": "…", "slippageBps": 50 },
   "poolInfo": { "…same as quote response…" },
+  "incentiveFee": { "bps": 45, "amount": "4500", "quoteMint": "<base58>" },
   "lastValidBlockHeight": 390000000
 }
 ```
+
+`incentiveFee` (contract 1.2.0) is always present: the referral incentive fee the transaction **already carries** as a token transfer of `amount` quote-asset atoms (`bps` of the input on a buy, of the output floor on a sell) to the incentive owner's token account. On a **buy** the swap input is `amountIn` minus this fee — the owner still spends exactly `amountIn`; on a **sell** the transfer comes after the swap, before any SOL unwrap. `amount: "0"` means no fee applies. Show it to the user as part of the spend; never add or subtract it yourself — the transaction is already correct as built.
 
 `quote` is always populated — the fresh quote behind the floor. `lastValidBlockHeight` (optional) bounds the transaction's validity — see the **submit protocol** below.
 

@@ -49,6 +49,7 @@ import {
   resolveQuoteAssetRecord,
   type QuoteAssetRecord,
 } from './config-catalog.ts'
+import { spliceIncentiveFeeTransfer } from './incentive-fee.ts'
 
 const DEFAULT_SLIPPAGE_BPS = 50
 
@@ -87,6 +88,13 @@ export type DbcPoolInfo = {
    * mint carries no fee.
    */
   baseTransferFee: MintTransferFeeConfig | null
+  /**
+   * IF-S-1: the quote mint's token program (SPL Token or Token-2022) — the
+   * program the incentive `TransferChecked` and the fee ATA derivation use.
+   * From the quote-asset registry when registered, else the mint read. Null
+   * only when neither decodes — the fee path fails loudly on it.
+   */
+  quoteTokenProgram: string | null
   isQuoteSol: boolean
   quoteReserve: bigint
   migrationQuoteThreshold: bigint
@@ -132,6 +140,7 @@ async function poolInfoFromState(
   const quoteRegistered = resolveQuoteAssetRecord(quoteMint, quoteAssets)
   let quoteScaledUiAmount: ScaledUiAmountConfig | null = null
   let quoteDecimals: number | null = quoteRegistered?.decimals ?? null
+  let quoteTokenProgram: string | null = quoteRegistered?.tokenProgram ?? null
   if (quoteRegistered?.tokenProgram !== SPL_TOKEN_PROGRAM_ID) {
     const mintInfo = await readMintTokenInfo(connection, config.quoteMint)
     if (mintInfo.decimals == null) {
@@ -150,6 +159,7 @@ async function poolInfoFromState(
     }
     quoteScaledUiAmount = mintInfo.scaledUiAmount
     quoteDecimals ??= mintInfo.decimals
+    quoteTokenProgram ??= mintInfo.tokenProgram
   }
   if (quoteDecimals == null) {
     throw new Error(`Unable to resolve decimals for mint ${quoteMint}`)
@@ -175,6 +185,7 @@ async function poolInfoFromState(
     quoteMint,
     quoteDecimals,
     quoteScaledUiAmount,
+    quoteTokenProgram,
     baseTransferFee,
     quoteSymbol:
       quoteRegistered?.symbol ?? `${quoteMint.slice(0, 4)}…${quoteMint.slice(-4)}`,
@@ -451,6 +462,22 @@ export type BuildDbcSwapParams = {
   swapBaseForQuote: boolean
   amountIn: bigint
   minimumAmountOut: bigint
+  /**
+   * IF-S-1: the incentive fee to splice into the transaction (spec §3.2).
+   * On a buy `amountIn` is already the REDUCED swap input (entered − fee)
+   * and `wrapFullAmount` is the entered amount the SOL wrap must cover;
+   * the transfer goes in before the swap, after any wrap/`SyncNative`.
+   * On a sell it goes in after the swap, before any WSOL close.
+   */
+  incentive?: {
+    feeAmount: bigint
+    feeOwner: string
+    quoteMint: string
+    quoteDecimals: number
+    quoteTokenProgram: string
+    /** Buy on a SOL-quoted pool: the entered amount (fee included). */
+    wrapFullAmount?: bigint
+  }
 }
 
 /**
@@ -491,6 +518,26 @@ export async function buildDbcSwapTx(
         amountIn: toBN(amountIn),
         minimumAmountOut: toBN(minimumAmountOut),
       })
+
+  // IF-S-1: splice the incentive transfer BEFORE the compute-budget
+  // estimation so the simulation sees the final instruction set — and before
+  // serialization, obviously. The splice locates the swap instruction and,
+  // on a SOL buy, patches the wrap up to the full entered amount; an
+  // unrecognized layout throws instead of misplacing a money transfer.
+  if (params.incentive && params.incentive.feeAmount > 0n) {
+    spliceIncentiveFeeTransfer(tx, {
+      side: swapBaseForQuote ? 'sell' : 'buy',
+      owner,
+      quoteMint: new PublicKey(params.incentive.quoteMint),
+      quoteTokenProgram: new PublicKey(params.incentive.quoteTokenProgram),
+      quoteDecimals: params.incentive.quoteDecimals,
+      feeOwner: new PublicKey(params.incentive.feeOwner),
+      feeAmount: params.incentive.feeAmount,
+      ...(swapBaseForQuote || params.incentive.wrapFullAmount == null
+        ? {}
+        : { wrapPatch: { reducedAmount: amountIn, fullAmount: params.incentive.wrapFullAmount } }),
+    })
+  }
 
   tx.feePayer = owner
   const { blockhash, lastValidBlockHeight } =

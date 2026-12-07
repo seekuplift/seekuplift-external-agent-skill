@@ -61,9 +61,15 @@ import { fetchRemoteImage, ImageFetchError } from './image-fetch.ts'
 import { U64_MAX, isZeroAmountInput, parseFirstBuyAtoms, parseFirstBuyUiAmount } from './first-buy.ts'
 import { parseScaledUiMultiplier } from './dbc-shared.ts'
 import {
+  getIncentiveFeeOwners,
   HIGH_SLIPPAGE_MAX_BPS,
   MAX_SLIPPAGE_BPS,
 } from './config.ts'
+import {
+  IncentiveFeeUnavailableError,
+  resolveIncentiveFee,
+  type FetchIncentiveFeeTerms,
+} from './incentive-fee.ts'
 
 /** A refusal with an HTTP status and optional structured error fields. */
 export class LaunchError extends Error {
@@ -152,6 +158,10 @@ export type LaunchDeps = {
   mintAccountExists?: (mint: string) => Promise<boolean>
   /** Extra deps forwarded to the default catalog loader. */
   catalogDeps?: CatalogDeps
+  /** IF-S-1 test seam: the backend incentive-fee terms read. */
+  fetchIncentiveFeeTerms?: FetchIncentiveFeeTerms
+  /** IF-S-1 test seam: override the configured fallback owners. */
+  incentiveFeeOwners?: readonly string[]
 }
 
 const CATEGORIES: readonly LaunchCategory[] = ['meme', 'idea', 'startup']
@@ -664,6 +674,45 @@ export async function prepareLaunch(
     }
   }
 
+  // ── 5c. IF-S-1: resolve the payer's incentive-fee terms BEFORE any upload
+  //       — a launch whose fee cannot be routed must not consume upload
+  //       budget. The first buy is charged exactly as a normal buy (spec
+  //       §3.2/§3.3): a failed terms read falls back to 40 bps on the first
+  //       configured owner; no owner at all is a retryable 503.
+  let incentiveParam: Parameters<typeof buildLaunchTx>[0]['incentive']
+  if (firstBuyAtoms != null && firstBuyAtoms > 0n) {
+    let incentive
+    try {
+      incentive = await resolveIncentiveFee(payerAddress, clientIp, {
+        ...(deps.fetchIncentiveFeeTerms ? { fetchTerms: deps.fetchIncentiveFeeTerms } : {}),
+        configuredOwners: deps.incentiveFeeOwners ?? getIncentiveFeeOwners(),
+      })
+    } catch (err) {
+      if (err instanceof IncentiveFeeUnavailableError) {
+        throw new LaunchError(
+          'Incentive-fee terms are unavailable — retry shortly',
+          503,
+          { error: 'incentive_fee_unavailable', retryable: true },
+        )
+      }
+      throw err
+    }
+    if (incentive.owner && incentive.bps > 0) {
+      if (entry.quote.decimals == null || !entry.quote.tokenProgram) {
+        throw new LaunchError(
+          `Config ${configKey} quote decimals/token program are unknown — cannot apply the incentive fee`,
+          502,
+        )
+      }
+      incentiveParam = {
+        bps: incentive.bps,
+        owner: incentive.owner,
+        quoteDecimals: entry.quote.decimals,
+        quoteTokenProgram: entry.quote.tokenProgram,
+      }
+    }
+  }
+
   // ── 5b. a caller-supplied mint must be fresh: createPool initializes the
   //       mint account, so an existing one would only fail on-chain. Checked
   //       before uploads so the refusal costs no upload budget.
@@ -746,6 +795,7 @@ export async function prepareLaunch(
     firstBuyAtoms,
     firstBuySlippageBps,
     ...(mintPublicKey ? { mintPublicKey } : {}),
+    ...(incentiveParam ? { incentive: incentiveParam } : {}),
     clientIp,
   })
 

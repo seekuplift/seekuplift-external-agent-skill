@@ -1,18 +1,18 @@
 {
   "name": "seekuplift-launchpad",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "baseUrl": "https://skill.seekuplift.com",
   "auth": {
-    "required": "none — every endpoint is open; a partner key is optional",
+    "required": "none \u2014 every endpoint is open; a partner key is optional",
     "header": "X-Api-Key",
     "format": "<key-id>:<secret>",
     "issuedBy": "the service operator, out of band, to partners whose users share one egress IP; a valid partner key skips the service rate limit",
     "errors": {
-      "401": "{ error: \"unauthorized\" } — an X-Api-Key was sent but is not a valid partner key",
-      "429": "{ error: \"rate_limited\", subject: \"network\", retryAfter } + Retry-After header — per-caller-network (240/min; IPv6 /64) service limit for callers without a partner key; subject \"service\" = service-wide capacity on launch/trade/claim (partner keys included), wait retryAfter"
+      "401": "{ error: \"unauthorized\" } \u2014 an X-Api-Key was sent but is not a valid partner key",
+      "429": "{ error: \"rate_limited\", subject: \"network\", retryAfter } + Retry-After header \u2014 per-caller-network (240/min; IPv6 /64) service limit for callers without a partner key; subject \"service\" = service-wide capacity on launch/trade/claim (partner keys included), wait retryAfter"
     }
   },
-  "description": "Launch and trade coins on SeekUplift Launchpad (Solana mainnet; pools run on Meteora's open-source Dynamic Bonding Curve program — SeekUplift is independent, not affiliated with or endorsed by Meteora). Launch options are a live catalog of on-chain pool configs (GET /api/configs) — quote asset, fee schedule, creator share and cause routing differ per config; the agent picks one per launch.",
+  "description": "Launch and trade coins on SeekUplift Launchpad (Solana mainnet; pools run on Meteora's open-source Dynamic Bonding Curve program \u2014 SeekUplift is independent, not affiliated with or endorsed by Meteora). Launch options are a live catalog of on-chain pool configs (GET /api/configs) \u2014 quote asset, fee schedule, creator share and cause routing differ per config; the agent picks one per launch.",
   "docs": {
     "markdown": "/skill.md",
     "json": "/skill.json",
@@ -29,110 +29,275 @@
     {
       "id": "list_configs",
       "description": "List the live launch config catalog for THIS caller (per-caller geo verdict included; never cached). Pick a configKey per launch.",
-      "endpoint": { "method": "GET", "path": "/api/configs" },
-      "returns": ["configs"],
+      "endpoint": {
+        "method": "GET",
+        "path": "/api/configs"
+      },
+      "returns": [
+        "configs"
+      ],
       "configEntryFields": [
-        "configKey", "optionId", "categories",
+        "configKey",
+        "optionId",
+        "categories",
         "quote.{mint,symbol,decimals,tokenProgram,issuer,firstBuyDefault,scaledUiAmountMultiplier}",
         "fees.{label,details,curve,postGraduation,creatorSharePct,allFeesToCause,transferFeeBps}",
         "fees.curve.{kind,openingBps,floorBps,decay,decayPeriods,decayPeriodLength,decayUnit,decaySecondsEstimate,dynamic}",
         "fees.postGraduation.{kind,startBps,floorBps,decay}",
-        "supportsCause", "supportsFirstBuy", "poolCreationFeeLamports",
-        "migrationQuoteThreshold", "isStock", "defaultFor",
-        "geo.{allowed,reason,region,byCategory}", "decodeError"
+        "supportsCause",
+        "supportsFirstBuy",
+        "poolCreationFeeLamports",
+        "migrationQuoteThreshold",
+        "isStock",
+        "defaultFor",
+        "geo.{allowed,reason,region,byCategory}",
+        "decodeError"
       ],
-      "choosing": "Memecoins: the entry marked defaultFor:[\"meme\"] (creator-fee config); an allFeesToCause config only when the user explicitly asks. If no config has defaultFor:[\"meme\"] or it is geo-unavailable for the caller, pick another meme option with creatorSharePct > 0; never fall back to an allFeesToCause config unless the user explicitly asked for all fees to the cause; if none exists, tell the user. Match category to the launch. Fee data (including any anti-sniper opening fee: curve.kind=decay, openingBps decaying to floorBps over decaySecondsEstimate) is for the agent's own decisions; Meteora takes 20% of every trading fee first. Read figures from the catalog, never from the docs. Cause routing, plainly: supportsCause:true means the config's on-chain feeClaimer is a recorded donation claim authority — the platform share of trading fees routes to the launch's donation pick (optional on meme launches; omitted means the managed fund); supportsCause:false means the config does not route to a cause; allFeesToCause:true means every non-protocol fee goes to the cause (creator share 0). On the recorded production set every config is cause-capable, but creator shares and coin transfer fees (fees.transferFeeBps: a share of every transfer of the coin, trades included; tell the user before launching on one) differ per config — read the live entry, not this note."
+      "choosing": "Memecoins: the entry marked defaultFor:[\"meme\"] (creator-fee config); an allFeesToCause config only when the user explicitly asks. If no config has defaultFor:[\"meme\"] or it is geo-unavailable for the caller, pick another meme option with creatorSharePct > 0; never fall back to an allFeesToCause config unless the user explicitly asked for all fees to the cause; if none exists, tell the user. Match category to the launch. Fee data (including any anti-sniper opening fee: curve.kind=decay, openingBps decaying to floorBps over decaySecondsEstimate) is for the agent's own decisions; Meteora takes 20% of every trading fee first. Read figures from the catalog, never from the docs. Cause routing, plainly: supportsCause:true means the config's on-chain feeClaimer is a recorded donation claim authority \u2014 the platform share of trading fees routes to the launch's donation pick (optional on meme launches; omitted means the managed fund); supportsCause:false means the config does not route to a cause; allFeesToCause:true means every non-protocol fee goes to the cause (creator share 0). On the recorded production set every config is cause-capable, but creator shares and coin transfer fees (fees.transferFeeBps: a share of every transfer of the coin, trades included; tell the user before launching on one) differ per config \u2014 read the live entry, not this note."
     },
     {
       "id": "launch_token",
       "description": "Upload image + metadata through the backend proxy and build the mint-partial-signed launch transaction on a chosen catalog config.",
-      "endpoint": { "method": "POST", "path": "/api/launch" },
-      "requiredFields": ["configKey", "category", "name", "symbol", "description", "payerPublicKey", "image|imageUrl"],
+      "endpoint": {
+        "method": "POST",
+        "path": "/api/launch"
+      },
+      "requiredFields": [
+        "configKey",
+        "category",
+        "name",
+        "symbol",
+        "description",
+        "payerPublicKey",
+        "image|imageUrl"
+      ],
       "optionalFields": [
-        "mintPublicKey", "donation", "ideaFunding", "firstBuyAtoms|firstBuyAmount",
-        "firstBuySlippageBps", "allowHighSlippage",
-        "website", "twitter", "telegram", "discord",
-        "problem", "useCases", "whitepaper", "prototype", "deck",
-        "legalFramework", "legalFrameworkNote", "tokenUtility",
-        "decentralizationEfforts", "entityJurisdiction", "startupComplianceAcknowledged"
+        "mintPublicKey",
+        "donation",
+        "ideaFunding",
+        "firstBuyAtoms|firstBuyAmount",
+        "firstBuySlippageBps",
+        "allowHighSlippage",
+        "website",
+        "twitter",
+        "telegram",
+        "discord",
+        "problem",
+        "useCases",
+        "whitepaper",
+        "prototype",
+        "deck",
+        "legalFramework",
+        "legalFrameworkNote",
+        "tokenUtility",
+        "decentralizationEfforts",
+        "entityJurisdiction",
+        "startupComplianceAcknowledged"
       ],
       "fieldNotes": {
-        "category": "meme | idea | startup — must be in the config's categories",
-        "mintPublicKey": "optional — public key of a mint keypair you generated (e.g. a vanity address); on-curve, not the payer, no on-chain account yet (else 409 { error: \"mint_already_exists\", mintAddress }). The transaction then has no signatures: sign with the mint keypair AND the payer. Omitted = the service generates and signs the mint; service-generated mint addresses usually end in \"up\" (not guaranteed). If the vanity mint service is unavailable the service signs a plain random keypair instead and the response reports mintVanity: false (mintVanity is present only when the service generated the mint). A mint can be created only once, so a rebuild with the same mintPublicKey can never launch a second coin",
+        "category": "meme | idea | startup \u2014 must be in the config's categories",
+        "mintPublicKey": "optional \u2014 public key of a mint keypair you generated (e.g. a vanity address); on-curve, not the payer, no on-chain account yet (else 409 { error: \"mint_already_exists\", mintAddress }). The transaction then has no signatures: sign with the mint keypair AND the payer. Omitted = the service generates and signs the mint; service-generated mint addresses usually end in \"up\" (not guaranteed). If the vanity mint service is unavailable the service signs a plain random keypair instead and the response reports mintVanity: false (mintVanity is present only when the service generated the mint). A mint can be created only once, so a rebuild with the same mintPublicKey can never launch a second coin",
         "image": "base64 PNG/JPEG/GIF/WEBP <=10MB (data: URL accepted); exactly one of image/imageUrl",
         "imageUrl": "public http(s) only, fetched through an SSRF guard (private/loopback/link-local/CGNAT refused, redirects vetted per hop, <=3 hops, 10MB cap)",
-        "donation": "meme only, supportsCause configs only, optional — omitted means the managed fund (response donationDefaulted:\"managed\"; tell the user): {mode, cause?, project?, handle?, redditUserId?} — modes from the backend launch-enabled registry (typically managed|cause|project|tbd; x|reddit usually off for memecoins); {mode:\"cause\"} without a slug returns 400 donation_cause_required listing causesOffered",
-        "ideaFunding": "idea only: {mode, address?, handle?, redditUserId?} — typically direct|tbd|x|reddit; direct address must be on-curve",
+        "donation": "meme only, supportsCause configs only, optional \u2014 omitted means the managed fund (response donationDefaulted:\"managed\"; tell the user): {mode, cause?, project?, handle?, redditUserId?} \u2014 modes from the backend launch-enabled registry (typically managed|cause|project|tbd; x|reddit usually off for memecoins); {mode:\"cause\"} without a slug returns 400 donation_cause_required listing causesOffered",
+        "ideaFunding": "idea only: {mode, address?, handle?, redditUserId?} \u2014 typically direct|tbd|x|reddit; direct address must be on-curve",
         "idea": "problem + useCases(1-3) + prototype required",
         "startup": "problem + useCases(1-3) + deck required; compliance fields recorded only when startupComplianceAcknowledged=true",
-        "firstBuy": "only on supportsFirstBuy configs; firstBuyAtoms = raw quote-atom string, firstBuyAmount = display units (converted via quote.decimals + scaledUiAmountMultiplier — never assume 1e9; fraction digits beyond quote.decimals rejected; converted atoms must fit a u64 — max 18446744073709551615). The first-buy output floor is quoted against the pool's opening curve at firstBuySlippageBps (0-1000, default 50; up to 5000 with allowHighSlippage: true) — the floor is never zero; over the cap is 400 { error: \"slippage_too_high\", maxSlippageBps }"
+        "firstBuy": "only on supportsFirstBuy configs; firstBuyAtoms = raw quote-atom string, firstBuyAmount = display units (converted via quote.decimals + scaledUiAmountMultiplier \u2014 never assume 1e9; fraction digits beyond quote.decimals rejected; converted atoms must fit a u64 \u2014 max 18446744073709551615). The first-buy output floor is quoted against the pool's opening curve at firstBuySlippageBps (0-1000, default 50; up to 5000 with allowHighSlippage: true) \u2014 the floor is never zero; over the cap is 400 { error: \"slippage_too_high\", maxSlippageBps }",
+        "incentiveFee": "present when the launch has a first buy: { bps, amount, quoteMint } \u2014 the referral incentive fee the first-buy already carries as a token transfer in the same transaction; the swap input is firstBuyAtoms minus this fee (the payer still spends exactly firstBuyAtoms)"
       },
-      "returns": ["transaction", "mintAddress", "poolAddress", "metadataUrl", "imageUrl", "configKey", "category", "quoteMint", "quoteSymbol", "quoteDecimals", "firstBuyAtoms", "lastValidBlockHeight", "mintVanity", "note"]
+      "returns": [
+        "transaction",
+        "mintAddress",
+        "poolAddress",
+        "metadataUrl",
+        "imageUrl",
+        "configKey",
+        "category",
+        "quoteMint",
+        "quoteSymbol",
+        "quoteDecimals",
+        "firstBuyAtoms",
+        "lastValidBlockHeight",
+        "mintVanity",
+        "note",
+        "incentiveFee"
+      ]
     },
     {
       "id": "trade_quote",
       "description": "Get an off-chain swap quote from the bonding curve (partial-fill buys, transfer-fee net outputs).",
-      "endpoint": { "method": "POST", "path": "/api/trade/quote" },
-      "requiredFields": ["poolAddress", "side", "amountIn"],
-      "optionalFields": ["slippageBps", "allowHighSlippage"],
-      "sideValues": ["buy", "sell"],
-      "fieldNotes": {
-        "amountIn": "base-10 atom string; buy = quote atoms, sell = base atoms — use poolInfo decimals, never assume SOL/1e9",
-        "slippageBps": "0-1000, default 50; up to 5000 with allowHighSlippage: true; above the cap is 400 { error: \"slippage_too_high\", maxSlippageBps }",
-        "allowHighSlippage": "optional boolean; raises the slippageBps cap from 1000 to 5000 — the floor is never zero"
+      "endpoint": {
+        "method": "POST",
+        "path": "/api/trade/quote"
       },
-      "returns": ["amountOut", "minimumAmountOut", "baseTransferFeeAtomics", "consumedInput", "amountLeft", "amountIn", "slippageBps", "poolInfo"],
-      "poolInfoFields": ["poolAddress", "configKey", "baseMint", "baseDecimals", "quoteMint", "quoteDecimals", "quoteSymbol", "quoteScaledUiAmount", "isQuoteSol", "baseTransferFee", "migrationState", "isCompleted"]
+      "requiredFields": [
+        "poolAddress",
+        "side",
+        "amountIn"
+      ],
+      "optionalFields": [
+        "slippageBps",
+        "allowHighSlippage"
+      ],
+      "sideValues": [
+        "buy",
+        "sell"
+      ],
+      "fieldNotes": {
+        "amountIn": "base-10 atom string; buy = quote atoms, sell = base atoms \u2014 use poolInfo decimals, never assume SOL/1e9",
+        "slippageBps": "0-1000, default 50; up to 5000 with allowHighSlippage: true; above the cap is 400 { error: \"slippage_too_high\", maxSlippageBps }",
+        "allowHighSlippage": "optional boolean; raises the slippageBps cap from 1000 to 5000 \u2014 the floor is never zero"
+      },
+      "returns": [
+        "amountOut",
+        "minimumAmountOut",
+        "baseTransferFeeAtomics",
+        "consumedInput",
+        "amountLeft",
+        "amountIn",
+        "slippageBps",
+        "poolInfo"
+      ],
+      "poolInfoFields": [
+        "poolAddress",
+        "configKey",
+        "baseMint",
+        "baseDecimals",
+        "quoteMint",
+        "quoteDecimals",
+        "quoteSymbol",
+        "quoteScaledUiAmount",
+        "isQuoteSol",
+        "baseTransferFee",
+        "migrationState",
+        "isCompleted"
+      ]
     },
     {
       "id": "trade_tx",
       "description": "Build the unsigned swap transaction for the bonding curve. The output floor is always recomputed from a fresh quote at slippageBps; minimumAmountOut may only tighten it.",
-      "endpoint": { "method": "POST", "path": "/api/trade/tx" },
-      "requiredFields": ["poolAddress", "ownerPublicKey", "side", "amountIn"],
-      "optionalFields": ["minimumAmountOut", "slippageBps", "allowHighSlippage"],
-      "sideValues": ["buy", "sell"],
+      "endpoint": {
+        "method": "POST",
+        "path": "/api/trade/tx"
+      },
+      "requiredFields": [
+        "poolAddress",
+        "ownerPublicKey",
+        "side",
+        "amountIn"
+      ],
+      "optionalFields": [
+        "minimumAmountOut",
+        "slippageBps",
+        "allowHighSlippage"
+      ],
+      "sideValues": [
+        "buy",
+        "sell"
+      ],
       "fieldNotes": {
         "amountIn": "base-10 atom string, <= 18446744073709551615 (u64 max)",
-        "minimumAmountOut": "may only TIGHTEN the recomputed floor (fresh quote at slippageBps); a looser value — including \"0\" — is 400 { error: \"min_out_below_floor\", minimumAmountOutFloor }; pass the quote's value or omit; an amountIn whose quote returns nothing is 400 { error: \"zero_output\" }",
+        "minimumAmountOut": "may only TIGHTEN the recomputed floor (fresh quote at slippageBps); a looser value \u2014 including \"0\" \u2014 is 400 { error: \"min_out_below_floor\", minimumAmountOutFloor }; pass the quote's value or omit; an amountIn whose quote returns nothing is 400 { error: \"zero_output\" }",
         "slippageBps": "0-1000, default 50; up to 5000 with allowHighSlippage: true; above the cap is 400 { error: \"slippage_too_high\", maxSlippageBps }",
-        "allowHighSlippage": "optional boolean; raises the slippageBps cap from 1000 to 5000 — the floor is never zero",
-        "quote": "always populated — the fresh quote the floor was computed from"
+        "allowHighSlippage": "optional boolean; raises the slippageBps cap from 1000 to 5000 \u2014 the floor is never zero",
+        "quote": "always populated \u2014 the fresh quote the floor was computed from",
+        "incentiveFee": "present on every response: { bps, amount, quoteMint } \u2014 the referral incentive fee the transaction already carries as a token transfer; amount \"0\" means no fee. On a BUY the swap input is amountIn minus this fee (the owner still spends exactly amountIn); on a sell the fee is taken from the swap output before any SOL unwrap. Never add or subtract it yourself"
       },
-      "returns": ["transaction", "amountIn", "minimumAmountOut", "quote", "poolInfo", "lastValidBlockHeight"]
+      "returns": [
+        "transaction",
+        "amountIn",
+        "minimumAmountOut",
+        "quote",
+        "poolInfo",
+        "incentiveFee",
+        "lastValidBlockHeight"
+      ]
     },
     {
       "id": "list_pools",
       "description": "List or search coins launched on any catalog config.",
-      "endpoint": { "method": "GET", "path": "/api/pools" },
+      "endpoint": {
+        "method": "GET",
+        "path": "/api/pools"
+      },
       "queryParams": {
-        "search": "name/symbol/mint (search mode; list params not forwarded — an invalid value still returns 400; nextCursor null)",
-        "limit": "1-100, default 20; a maximum — pages may hold fewer, keep paging while nextCursor is non-null",
+        "search": "name/symbol/mint (search mode; list params not forwarded \u2014 an invalid value still returns 400; nextCursor null)",
+        "limit": "1-100, default 20; a maximum \u2014 pages may hold fewer, keep paging while nextCursor is non-null",
         "cursor": "nextCursor from a previous list response",
         "tab": "emerging | graduated",
         "category": "meme | idea | startup",
         "lifecycle": "new",
         "sortBy": "createdAt | createdAtAsc | volume24h | marketCap"
       },
-      "returns": ["pools", "nextCursor"],
-      "poolFields": ["id", "name", "symbol", "baseMint", "icon", "description", "launchType", "price", "nativePrice", "quoteMint", "quoteSymbol", "priceChange24h", "marketCap", "volume24h", "graduated", "graduatedAt", "bondingCurve", "configKey", "createdAt"]
+      "returns": [
+        "pools",
+        "nextCursor"
+      ],
+      "poolFields": [
+        "id",
+        "name",
+        "symbol",
+        "baseMint",
+        "icon",
+        "description",
+        "launchType",
+        "price",
+        "nativePrice",
+        "quoteMint",
+        "quoteSymbol",
+        "priceChange24h",
+        "marketCap",
+        "volume24h",
+        "graduated",
+        "graduatedAt",
+        "bondingCurve",
+        "configKey",
+        "createdAt"
+      ]
     },
     {
       "id": "claim_fees",
       "description": "Build the unsigned creator-fee claim for a coin the wallet launched: the bonding-curve creator fees by default (works after migration too) and, with source \"position\", the post-graduation position fees in the migrated DAMM v2 pool where the coin's launch setup gives the creator a position. One transaction per call; full claimable amounts of the requested source. Signed by the launch payer.",
-      "endpoint": { "method": "POST", "path": "/api/claim/tx" },
-      "requiredFields": ["poolAddress", "creatorPublicKey"],
-      "optionalFields": ["source"],
-      "fieldNotes": { "source": "curve | position, default curve. position = post-graduation DAMM v2 position fees (only where the coin's launch setup gives the creator a position); one transaction per call, so claim both sources with two calls" },
-      "returns": ["transaction", "claimable", "poolInfo", "lastValidBlockHeight"],
-      "returnsWhenPosition": ["source", "dammPool", "positions"],
-      "errors": { "400": "invalid body | invalid source", "403": "not_creator | config_not_served", "404": "pool_not_found | damm_pool_not_found (position)", "409": "no_claimable_fees (requested source empty; position adds reason: no_creator_share | no_position_held | no_fees_accrued) | pool_not_migrated | damm_pool_mismatch", "422": "unmapped_migration_fee_option | not_damm_v2_migration (position)" }
+      "endpoint": {
+        "method": "POST",
+        "path": "/api/claim/tx"
+      },
+      "requiredFields": [
+        "poolAddress",
+        "creatorPublicKey"
+      ],
+      "optionalFields": [
+        "source"
+      ],
+      "fieldNotes": {
+        "source": "curve | position, default curve. position = post-graduation DAMM v2 position fees (only where the coin's launch setup gives the creator a position); one transaction per call, so claim both sources with two calls"
+      },
+      "returns": [
+        "transaction",
+        "claimable",
+        "poolInfo",
+        "lastValidBlockHeight"
+      ],
+      "returnsWhenPosition": [
+        "source",
+        "dammPool",
+        "positions"
+      ],
+      "errors": {
+        "400": "invalid body | invalid source",
+        "403": "not_creator | config_not_served",
+        "404": "pool_not_found | damm_pool_not_found (position)",
+        "409": "no_claimable_fees (requested source empty; position adds reason: no_creator_share | no_position_held | no_fees_accrued) | pool_not_migrated | damm_pool_mismatch",
+        "422": "unmapped_migration_fee_option | not_damm_v2_migration (position)"
+      }
     }
   ],
   "transactionFormat": "base64-encoded legacy Solana Transaction",
   "signing": {
-    "launch": "mint keypair already partially signed — add only the payer signature (tx.partialSign); with mintPublicKey nothing is pre-signed — tx.partialSign(mintKeypair, payerKeypair)",
-    "trade": "unsigned — ownerPublicKey signs and pays fees",
-    "reviewBeforeSigning": "REQUIRED — never sign blind. Decode the base64 legacy Transaction and verify: (1) every instruction's programId is one of programIds below — anything else means the response did not come from this service's builders, do not sign; (2) tx.feePayer is exactly the wallet key you sent (payerPublicKey on launch, ownerPublicKey on trade, creatorPublicKey on claim); (3) a launch carries only the mint keypair's partial signature (none when you sent mintPublicKey), trade/claim carry none; (4) simulate before signing — connection.simulateTransaction(tx, { sigVerify: false }) must return err: null. Then sign and submit per submitProtocol.",
+    "launch": "mint keypair already partially signed \u2014 add only the payer signature (tx.partialSign); with mintPublicKey nothing is pre-signed \u2014 tx.partialSign(mintKeypair, payerKeypair)",
+    "trade": "unsigned \u2014 ownerPublicKey signs and pays fees",
+    "reviewBeforeSigning": "REQUIRED \u2014 never sign blind. Decode the base64 legacy Transaction and verify: (1) every instruction's programId is one of programIds below \u2014 anything else means the response did not come from this service's builders, do not sign; (2) tx.feePayer is exactly the wallet key you sent (payerPublicKey on launch, ownerPublicKey on trade, creatorPublicKey on claim); (3) a launch carries only the mint keypair's partial signature (none when you sent mintPublicKey), trade/claim carry none; (4) simulate before signing \u2014 connection.simulateTransaction(tx, { sigVerify: false }) must return err: null. Then sign and submit per submitProtocol.",
     "programIds": [
       "dbcij3LWUppWqq96dh6gJWwBifmcGfLSB5D4DuSMaqN",
       "cpamdpZCGKUy5JxQXB4dcpGPiikHawvSWAd6mEn1sGG",
@@ -142,9 +307,9 @@
       "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb",
       "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL"
     ],
-    "beforeSigning": "Show the user the spend and confirm: the amount and the quote asset it is denominated in (a trade's amountIn vs poolInfo.quoteSymbol/quoteMint; a launch's firstBuyAtoms vs quoteMint) — the same amounts the response returns.",
-    "expiry": "blockhash set at build time — sign and submit within ~90 seconds or the transaction expires; launch/trade/claim build responses carry lastValidBlockHeight (optional), the block height the tx can no longer land past, from the same getLatestBlockhash read",
-    "submitProtocol": "Prove the last send before any rebuild, in order: 1) before broadcasting persist the signature (on a launch the response's mintAddress too); 2) after broadcasting poll the signature status with transaction-history search (getSignatureStatuses([sig], { searchTransactionHistory: true })); 3) finalized success → done — on a launch reuse the recorded mintAddress, never relaunch; 4) finalized failure → landed and failed, a rebuild is safe; 5) absent status is 'not landed yet' only once a finalized getBlockHeight exceeds the response's lastValidBlockHeight AND one more history search after that read still finds nothing, in that order; 6) an RPC error at any step leaves the outcome unknown. Without a lastValidBlockHeight (older cached docs, or a response that lacks it) the outcome cannot be proven — do not rebuild automatically: report the signature to the user and wait. A launch rebuild creates a new mint and pool and spends the creation fee plus any first buy again — a rebuild after an unknown outcome is a duplicate-token hazard."
+    "beforeSigning": "Show the user the spend and confirm: the amount and the quote asset it is denominated in (a trade's amountIn vs poolInfo.quoteSymbol/quoteMint; a launch's firstBuyAtoms vs quoteMint) \u2014 the same amounts the response returns.",
+    "expiry": "blockhash set at build time \u2014 sign and submit within ~90 seconds or the transaction expires; launch/trade/claim build responses carry lastValidBlockHeight (optional), the block height the tx can no longer land past, from the same getLatestBlockhash read",
+    "submitProtocol": "Prove the last send before any rebuild, in order: 1) before broadcasting persist the signature (on a launch the response's mintAddress too); 2) after broadcasting poll the signature status with transaction-history search (getSignatureStatuses([sig], { searchTransactionHistory: true })); 3) finalized success \u2192 done \u2014 on a launch reuse the recorded mintAddress, never relaunch; 4) finalized failure \u2192 landed and failed, a rebuild is safe; 5) absent status is 'not landed yet' only once a finalized getBlockHeight exceeds the response's lastValidBlockHeight AND one more history search after that read still finds nothing, in that order; 6) an RPC error at any step leaves the outcome unknown. Without a lastValidBlockHeight (older cached docs, or a response that lacks it) the outcome cannot be proven \u2014 do not rebuild automatically: report the signature to the user and wait. A launch rebuild creates a new mint and pool and spends the creation fee plus any first buy again \u2014 a rebuild after an unknown outcome is a duplicate-token hazard."
   },
   "submitTo": "https://api.mainnet-beta.solana.com",
   "geo": {
@@ -155,26 +320,26 @@
     "onRefusal": "Tell the user the action is not currently available in their detected jurisdiction, naming it (relay message). Do not retry from the same location or work around the block."
   },
   "rateLimits": {
-    "service": "per caller network 240/minute (IPv6 /64 per network), skipped with a partner key — 429 { error: \"rate_limited\", retryAfter } + Retry-After",
-    "uploads": "10 per hour per caller IP, shared by image + metadata — one launch consumes 2 (HTTP 429 when exhausted); with a partner key, the partner's own larger hourly allowance instead",
+    "service": "per caller network 240/minute (IPv6 /64 per network), skipped with a partner key \u2014 429 { error: \"rate_limited\", retryAfter } + Retry-After",
+    "uploads": "10 per hour per caller IP, shared by image + metadata \u2014 one launch consumes 2 (HTTP 429 when exhausted); with a partner key, the partner's own larger hourly allowance instead",
     "image": "<=10MB, PNG/JPEG/GIF/WEBP (magic-byte sniffed)"
   },
   "migrationStates": {
     "curve": "tradeable via /api/trade/*",
-    "migration_pending": "409 { error: \"pool_not_tradeable\", retryable: true } — retry later, do NOT route elsewhere; no DAMM pool exists yet",
-    "migrated": "409 { retryable: false } — trade on Jupiter. Listing graduated:true covers both migration_pending and migrated; quote to tell them apart",
-    "quote_mint_transfer_fee_unsupported": "409 reason — permanently unsupported, do not retry"
+    "migration_pending": "409 { error: \"pool_not_tradeable\", retryable: true } \u2014 retry later, do NOT route elsewhere; no DAMM pool exists yet",
+    "migrated": "409 { retryable: false } \u2014 trade on Jupiter. Listing graduated:true covers both migration_pending and migrated; quote to tell them apart",
+    "quote_mint_transfer_fee_unsupported": "409 reason \u2014 permanently unsupported, do not retry"
   },
   "notes": [
     "Autonomy: browse, quote, buy and sell without asking the user; no fee explanation is required. Launching a new coin is the exception: confirm the coin details with the user first, unless the user gave standing permission to create coins without asking.",
     "Refer to the service as SeekUplift Launchpad; do not present it as a Meteora product.",
     "Signing: launch txs are mint-signed, add the payer signature with partialSign; trade txs are unsigned, the owner signs. SKILL.md has a minimal Node sign-and-submit example.",
     "Creator fees: only the launch payer wallet can claim the creator share; claim with POST /api/claim/tx signed by that wallet. To claim in the SeekUplift app (Account -> Rewards -> Claim) the user must connect that same wallet.",
-    "Quote a sell after the buy lands (your buy moves the price); sell amount = wallet balance of baseMint via getParsedTokenAccountsByOwner(owner, {mint}) — covers SPL Token and Token-2022.",
+    "Quote a sell after the buy lands (your buy moves the price); sell amount = wallet balance of baseMint via getParsedTokenAccountsByOwner(owner, {mint}) \u2014 covers SPL Token and Token-2022.",
     "amountOut/minimumAmountOut are NET of any Token-2022 base-mint transfer fee (baseTransferFeeAtomics reports it).",
     "Buys are partial-fill: a threshold-crossing buy consumes only enough quote to graduate the curve and refunds the rest (consumedInput/amountLeft).",
-    "Display figures on /api/pools (price, marketCap, volume24h) are display-grade — never money-path inputs.",
-    "minimumAmountOut may only tighten the floor the service recomputes from a fresh quote — \"0\" and any value below the floor is a 400 naming minimumAmountOutFloor. Pass the quote's value or omit it.",
+    "Display figures on /api/pools (price, marketCap, volume24h) are display-grade \u2014 never money-path inputs.",
+    "minimumAmountOut may only tighten the floor the service recomputes from a fresh quote \u2014 \"0\" and any value below the floor is a 400 naming minimumAmountOutFloor. Pass the quote's value or omit it.",
     "All responses are cache-control: no-store; geo verdicts are per-caller."
   ]
 }
