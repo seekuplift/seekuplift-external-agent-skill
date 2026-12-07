@@ -159,7 +159,7 @@ function mimicSwapTx(options: { quoteSol: boolean; sell: boolean; wrapAmount?: b
 }
 
 /** The createPoolWithFirstBuy mimic: createPool DBC ix, then the buy leg. */
-function mimicLaunchFirstBuyTx(options: { quoteSol: boolean; wrapAmount: bigint; mintSigner?: PublicKey }): Transaction {
+function mimicLaunchFirstBuyTx(options: { quoteSol: boolean; wrapAmount: bigint; mintSigner?: PublicKey; paddingDataBytes?: number }): Transaction {
   const tx = new Transaction()
   tx.add(createPoolIx(options.mintSigner))
   const wsolAta = deriveAssociatedTokenAddress(OWNER, WSOL_MINT, SPL_TOKEN)
@@ -169,6 +169,17 @@ function mimicLaunchFirstBuyTx(options: { quoteSol: boolean; wrapAmount: bigint;
   }
   tx.add(swapIx(false))
   if (options.quoteSol) tx.add(closeAccountIx(wsolAta, OWNER))
+  if (options.paddingDataBytes) {
+    // Models an SDK layout drift (an extra instruction or larger account
+    // payload) that the fixed-shape mimic would otherwise never produce.
+    tx.add(
+      new TransactionInstruction({
+        programId: SystemProgram.programId,
+        keys: [],
+        data: Buffer.alloc(options.paddingDataBytes),
+      }),
+    )
+  }
   return tx
 }
 
@@ -732,6 +743,45 @@ describe('buildLaunchTx first-buy incentive fee', () => {
     const wrap = tx.instructions[transfers[0].index - 3]
     assert.equal(wrap.data.readBigUInt64LE(4), 1_000_000n, 'wrap covers the full entered amount')
     assert.ok(Buffer.from(result.transaction, 'base64').length < 1232, 'launch tx stays under 1,232 bytes')
+  })
+
+  it('a launch transaction over the 1,232-byte wire ceiling is refused, never shipped', async () => {
+    const { Keypair } = await import('@solana/web3.js')
+    const { LaunchError } = await import('../src/lib/launch.ts')
+    const mintKeypair = Keypair.generate()
+    // The fee-bearing SOL launch serializes to ~1,196 bytes — only ~36 under
+    // the ceiling, and the size assertion runs against this hand-built mimic,
+    // not the real SDK output. 100 bytes of padding models an SDK layout
+    // drift: the builder must fail closed instead of shipping a transaction
+    // no RPC will ever accept.
+    const client = makeLaunchClient(() =>
+      mimicLaunchFirstBuyTx({
+        quoteSol: true,
+        wrapAmount: 995_500n,
+        mintSigner: mintKeypair.publicKey,
+        paddingDataBytes: 100,
+      }),
+    )
+    await assert.rejects(
+      buildLaunchTx(
+        {
+          ...baseParams,
+          quoteMint: WSOL_MINT.toString(),
+          firstBuyAtoms: 1_000_000n,
+          incentive: { bps: 45, owner: FEE_OWNER.toString(), quoteDecimals: 9, quoteTokenProgram: SPL_TOKEN_PROGRAM_ID },
+        },
+        {
+          connection,
+          client: client as never,
+          generateMint: async () => mintKeypair,
+        },
+      ),
+      (err: unknown) => {
+        assert.ok(err instanceof LaunchError, `expected LaunchError, got ${err}`)
+        assert.match((err as Error).message, /1,?232|too large/i)
+        return true
+      },
+    )
   })
 
   it('a zero-rate incentive emits incentiveFee amount "0" and splices nothing (contract 1.2.0)', async () => {

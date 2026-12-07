@@ -351,7 +351,25 @@ export async function buildLaunchTx(
   // required before submission.
   if (mintKeypair) tx.partialSign(mintKeypair)
 
-  const serialized = tx.serialize({ requireAllSignatures: false })
+  // IF-S-1 review follow-up: the fee-bearing first buy serializes within a
+  // few dozen bytes of the 1,232-byte wire ceiling, and the size test runs
+  // against an SDK-shaped mimic rather than the real SDK output. If an SDK
+  // layout drift ever pushes a launch over the ceiling, web3.js serialize
+  // throws a bare `Error` — convert it to the typed refusal so the route
+  // answers a controlled 500 instead of an uncontrolled failure.
+  let serialized: Buffer
+  try {
+    serialized = tx.serialize({ requireAllSignatures: false })
+  } catch (err) {
+    if (err instanceof Error && /too large/i.test(err.message)) {
+      throw new LaunchError(
+        `the built launch transaction exceeds the 1,232-byte Solana wire ceiling (${err.message}) — refusing to ship it`,
+        500,
+        { error: 'transaction_too_large' },
+      )
+    }
+    throw err
+  }
   const poolAddress = deriveDbcPoolAddress(
     new PublicKey(quoteMint),
     baseMint,
