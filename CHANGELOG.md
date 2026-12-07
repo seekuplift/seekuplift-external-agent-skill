@@ -18,6 +18,13 @@ change after release ships under a new version.
   transaction is byte-identical to 1.1.0). No request shapes change; agents
   that ignore the field keep working, but the spend their user confirms
   already includes the fee.
+- **`/api/trade/quote` gains optional `ownerPublicKey`** (additive): pass the
+  trading wallet and the quote prices a buy on `amountIn` minus the fee and
+  returns `incentiveFee` — a `minimumAmountOut` from such a quote keeps the
+  full slippage tolerance on `/api/trade/tx`. New failure shape on the
+  builders: `503 { "error": "incentive_fee_unavailable", "retryable": true }`
+  when the terms cannot be loaded and no fallback owner is configured — wait
+  and retry; the fee is never silently dropped.
 
 ## 1.1.0 — 2026-11-30
 
