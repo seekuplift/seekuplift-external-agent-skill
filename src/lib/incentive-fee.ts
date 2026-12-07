@@ -74,6 +74,25 @@ const SYSTEM_TRANSFER_INSTRUCTION = 2
 /** ATA program instruction index for CreateIdempotent (0 = Create, 2 = RecoverNested). */
 const CREATE_ATA_IDEMPOTENT_INSTRUCTION = 1
 
+/**
+ * The quote mints the backend's incentive-fee scanner watches — exactly
+ * backend-rs-sql's `SUPPORTED_QUOTE_MINTS` (src/rewards/incentive_fee_parse.rs:
+ * SKR, WSOL, USDC; update both together). A fee charged in any other quote
+ * mint would land in an incentive ATA the scanner never reads, so the split
+ * would book nothing: the money would move but the ledger would never see
+ * it. Callers resolve such pools/launches to NO fee instead — and skip the
+ * terms read entirely, since no outcome of it could apply.
+ */
+export const SUPPORTED_INCENTIVE_QUOTE_MINTS: readonly string[] = [
+  'SKRbvo6Gf7GondiT3BbTfuRDPqLWei4j2Qy2NPGZhW3', // SKR
+  NATIVE_MINT, // WSOL
+  'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v', // USDC
+]
+
+export function isSupportedIncentiveQuoteMint(mint: string): boolean {
+  return SUPPORTED_INCENTIVE_QUOTE_MINTS.includes(mint)
+}
+
 /** The terms could not be loaded AND no fallback owner is configured. */
 export class IncentiveFeeUnavailableError extends Error {
   constructor(detail: string) {

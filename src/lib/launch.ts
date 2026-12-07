@@ -68,6 +68,7 @@ import {
 import {
   IncentiveFeeUnavailableError,
   IncentiveFeeSpliceError,
+  isSupportedIncentiveQuoteMint,
   resolveIncentiveFee,
   type FetchIncentiveFeeTerms,
 } from './incentive-fee.ts'
@@ -673,8 +674,14 @@ export async function prepareLaunch(
   //       configured owner; no owner at all is a retryable 503.
   let incentiveParam: Parameters<typeof buildLaunchTx>[0]['incentive']
   if (firstBuyAtoms != null && firstBuyAtoms > 0n) {
-    let incentive
-    try {
+    // X1: the backend scanner watches only SKR/WSOL/USDC incentive token
+    // accounts — a fee in any other quote mint would land in an ATA nobody
+    // scans and the split would never book it. Skip the terms read entirely
+    // (no outcome could apply) and resolve to no fee.
+    let incentive: { bps: number; owner: string | null }
+    if (!isSupportedIncentiveQuoteMint(quoteMint)) {
+      incentive = { bps: 0, owner: null }
+    } else try {
       incentive = await resolveIncentiveFee(payerAddress, clientIp, {
         ...(deps.fetchIncentiveFeeTerms ? { fetchTerms: deps.fetchIncentiveFeeTerms } : {}),
         configuredOwners: deps.incentiveFeeOwners ?? getIncentiveFeeOwners(),

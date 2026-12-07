@@ -30,11 +30,13 @@ import {
   buildTransferCheckedInstruction,
   deriveAssociatedTokenAddress,
   incentiveFeeAmount,
+  isSupportedIncentiveQuoteMint,
   resolveIncentiveFee,
   spliceIncentiveFeeTransfer,
   IncentiveFeeUnavailableError,
   IncentiveFeeSpliceError,
   INCENTIVE_FEE_FALLBACK_BPS,
+  SUPPORTED_INCENTIVE_QUOTE_MINTS,
 } from '../src/lib/incentive-fee.ts'
 import { buildDbcSwapTx } from '../src/lib/dbc-trade.ts'
 import { buildLaunchTx } from '../src/lib/dbc-launch.ts'
@@ -253,6 +255,22 @@ describe('incentiveFeeAmount', () => {
     assert.equal(incentiveFeeAmount(100n, 45), 0n, 'rounds down to zero on tiny amounts')
     assert.equal(incentiveFeeAmount(0n, 45), 0n)
     assert.equal(incentiveFeeAmount(1_000_000n, 0), 0n)
+  })
+})
+
+// ─── Supported quote mints (X1) ──────────────────────────────────────────────
+describe('SUPPORTED_INCENTIVE_QUOTE_MINTS', () => {
+  it('is exactly SKR, WSOL and USDC — the backend scanner set', () => {
+    // Mirrors backend-rs-sql src/rewards/incentive_fee_parse.rs
+    // SUPPORTED_QUOTE_MINTS; update both together.
+    assert.deepEqual([...SUPPORTED_INCENTIVE_QUOTE_MINTS].sort(), [
+      'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v', // USDC
+      'SKRbvo6Gf7GondiT3BbTfuRDPqLWei4j2Qy2NPGZhW3', // SKR
+      'So11111111111111111111111111111111111111112', // WSOL
+    ])
+    assert.ok(isSupportedIncentiveQuoteMint(SKR_MINT.toString()))
+    assert.ok(isSupportedIncentiveQuoteMint(WSOL_MINT.toString()))
+    assert.ok(!isSupportedIncentiveQuoteMint('Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB'))
   })
 })
 
@@ -1162,6 +1180,67 @@ describe('prepareTradeTx — incentive fee (IF-S-1)', () => {
     const wrap = tx.instructions[transfers[0].index - 3]
     assert.equal(wrap.data.readBigUInt64LE(4), 1_000_000n, 'wrap covers the full entered amount')
     assert.ok(Buffer.from(result.transaction, 'base64').length < 1232)
+  })
+
+  // X1: the backend scanner watches only the SKR/WSOL/USDC incentive token
+  // accounts (backend-rs-sql SUPPORTED_QUOTE_MINTS). A fee in any other
+  // quote mint would land in an ATA nobody scans — the split would never
+  // book it — so the build charges nothing on such pools instead of moving
+  // money the ledger never sees.
+  it('an unsupported quote mint charges no fee even at a positive served rate', async () => {
+    const USDT_MINT = new PublicKey('Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB')
+    const result = await prepareTradeTx(
+      { poolAddress: TRADE_POOL, ownerPublicKey: OWNER.toString(), side: 'buy', amountIn: '1000000' },
+      null,
+      tradeDeps({
+        quoteMint: USDT_MINT,
+        quoteSymbol: 'USDT',
+        quoteDecimals: 6,
+        sell: false,
+        terms: { feeBps: 45, feeOwner: FEE_OWNER.toString() },
+      }) as never,
+    )
+    assert.equal(recordedSwapInputs[0], '1000000', 'the swap receives the full input')
+    assert.equal(result.incentiveFee.amount, '0')
+    assert.equal(result.incentiveFee.bps, 0)
+    const tx = Transaction.from(Buffer.from(result.transaction, 'base64'))
+    assert.equal(transferCheckedIxs(tx).length, 0)
+  })
+
+  it('an unsupported quote mint never even reads the terms — a backend outage is no 503', async () => {
+    const USDT_MINT = new PublicKey('Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB')
+    const result = await prepareTradeTx(
+      { poolAddress: TRADE_POOL, ownerPublicKey: OWNER.toString(), side: 'sell', amountIn: '1000000' },
+      null,
+      tradeDeps({
+        quoteMint: USDT_MINT,
+        quoteSymbol: 'USDT',
+        quoteDecimals: 6,
+        sell: true,
+        terms: 'throw',
+      }) as never,
+    )
+    assert.equal(result.incentiveFee.amount, '0')
+    const tx = Transaction.from(Buffer.from(result.transaction, 'base64'))
+    assert.equal(transferCheckedIxs(tx).length, 0)
+  })
+
+  it('the quote endpoint reports no fee for an unsupported quote mint', async () => {
+    const USDT_MINT = new PublicKey('Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB')
+    const { prepareTradeQuote } = await import('../src/lib/trade.ts')
+    const result = await prepareTradeQuote(
+      { poolAddress: TRADE_POOL, ownerPublicKey: OWNER.toString(), side: 'buy', amountIn: '1000000' },
+      null,
+      tradeDeps({
+        quoteMint: USDT_MINT,
+        quoteSymbol: 'USDT',
+        quoteDecimals: 6,
+        sell: false,
+        terms: { feeBps: 45, feeOwner: FEE_OWNER.toString() },
+      }) as never,
+    )
+    assert.equal(result.incentiveFee?.amount, '0')
+    assert.equal(result.incentiveFee?.bps, 0)
   })
 
   it('SOL sell end-to-end: transfer after the swap, before the close', async () => {

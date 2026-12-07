@@ -41,6 +41,7 @@ import {
   incentiveFeeOnConsumedBuy,
   IncentiveFeeSpliceError,
   IncentiveFeeUnavailableError,
+  isSupportedIncentiveQuoteMint,
   resolveIncentiveFee,
   type FetchIncentiveFeeTerms,
   type ResolvedIncentiveFee,
@@ -378,8 +379,14 @@ export async function prepareTradeQuote(
   let quoteAmountIn = amountIn
   let incentive: ResolvedIncentiveFee | null = null
   let buyFee = 0n
+  // X1: the backend scanner watches only SKR/WSOL/USDC incentive accounts —
+  // a fee in any other quote mint would never be booked, so no fee applies
+  // and the terms are never read (a backend outage is no 503 here).
+  const feeSupported = isSupportedIncentiveQuoteMint(read.poolInfo.quoteMint)
   if (ownerAddress) {
-    incentive = await resolveTradeIncentiveFee(ownerAddress, clientIp, deps)
+    incentive = feeSupported
+      ? await resolveTradeIncentiveFee(ownerAddress, clientIp, deps)
+      : { bps: 0, owner: null, source: 'none' }
     if (!swapBaseForQuote && incentive.owner) {
       buyFee = incentiveFeeAmount(amountIn, incentive.bps)
       quoteAmountIn = amountIn - buyFee
@@ -462,7 +469,10 @@ export async function prepareTradeTx(
   // receives `amountIn − fee`, so the floor must be quoted on the reduced
   // input the swap actually executes with. A failed terms read falls back
   // to 40 bps on the configured owner; no owner at all is a retryable 503.
-  const incentive = await resolveTradeIncentiveFee(ownerAddress, clientIp, deps)
+  // X1: as in the quote endpoint — unsupported quote mints charge nothing.
+  const incentive = isSupportedIncentiveQuoteMint(read.poolInfo.quoteMint)
+    ? await resolveTradeIncentiveFee(ownerAddress, clientIp, deps)
+    : { bps: 0 as const, owner: null, source: 'none' as const }
   const buyFee = !swapBaseForQuote && incentive.owner
     ? incentiveFeeAmount(amountIn, incentive.bps)
     : 0n

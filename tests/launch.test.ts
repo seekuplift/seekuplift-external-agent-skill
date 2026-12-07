@@ -982,6 +982,33 @@ describe('POST /api/launch — first buy', () => {
     assert.equal(log.builds, 0)
   })
 
+  // X1: the backend incentive-fee scanner watches only the SKR/WSOL/USDC
+  // token accounts — a fee in any other quote mint would never be booked,
+  // so a first buy on such a config carries no fee and never even reads
+  // the terms.
+  it('a first buy on an unsupported quote mint carries no incentive fee and skips the terms read', async () => {
+    const log: CallLog = { imageUploads: 0, metadataUploads: 0, builds: 0 }
+    let termsReads = 0
+    const UNSUPPORTED_MINT = 'Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB'
+    const catDeps = await catalogDeps({
+      extraPoolConfigs: {
+        [LIVE_CONFIG_KEY]: (decoded) => ({ ...decoded, quoteMint: UNSUPPORTED_MINT }),
+      },
+    })
+    const deps = launchDeps(catDeps, log, {
+      fetchIncentiveFeeTerms: async () => {
+        termsReads += 1
+        return { feeBps: 45, feeOwner: PAYER }
+      },
+      incentiveFeeOwners: [PAYER],
+    })
+    await prepareLaunch(baseBody({ firstBuyAtoms: '1000000' }), null, deps)
+    assert.equal(log.builds, 1)
+    assert.equal(termsReads, 0, 'the terms endpoint is never read for an unsupported quote mint')
+    const tx = log.lastTx as { incentive?: { bps: number } }
+    assert.equal(tx.incentive?.bps ?? 0, 0, 'no fee is charged')
+  })
+
   it('passes firstBuyAtoms through as raw quote atoms', async () => {
     const log: CallLog = { imageUploads: 0, metadataUploads: 0, builds: 0 }
     const deps = launchDeps(await catalogDeps(), log)
