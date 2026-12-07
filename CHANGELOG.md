@@ -26,7 +26,12 @@ change after release ships under a new version.
   once the fee applies — never use it as the tx floor). New failure shape
   on the builders: `503 { "error": "incentive_fee_unavailable",
   "retryable": true }` when the terms cannot be loaded and no fallback
-  owner is configured — wait and retry; the fee is never silently dropped.
+  owner is configured, or when the served fee owner is not one of the
+  configured `INCENTIVE_FEE_OWNERS` — the build fails closed rather than
+  paying an unreviewed wallet — wait and retry; the fee is never silently
+  dropped. A served rate above 45 bps (or a non-integer rate) counts as a
+  failed terms load: the fallback charges 40 bps to the first configured
+  owner.
   Two behavioral notes: a partial-fill buy (graduation crossing, nonzero
   `amountLeft`) is charged on the input the curve actually consumed, not
   the full entered amount; and no fee applies on pools whose quote mint is

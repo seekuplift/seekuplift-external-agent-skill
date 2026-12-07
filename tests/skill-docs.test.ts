@@ -198,6 +198,63 @@ describe('the prod-indexed config key', () => {
   })
 })
 
+// IF-S-1 third-party review follow-up: DEPLOY.md and .env.example predated the
+// S1/S3 semantics — they described INCENTIVE_FEE_OWNERS as fallback-only and
+// claimed the owner ATA must exist beforehand. A deploy following that text
+// would 503 every fee-bearing build the moment the backend rollout serves a
+// positive rate (an empty list allowlists nobody). These pins keep the deploy
+// docs honest about the two roles and the automatic ATA creation.
+describe('the deploy docs match the incentive-fee semantics (S1/S3)', () => {
+  it('DEPLOY.md documents INCENTIVE_FEE_OWNERS as the served-owner allowlist, not just a fallback', () => {
+    const row = read('DEPLOY.md')
+      .split('\n')
+      .find((line) => line.includes('`INCENTIVE_FEE_OWNERS`'))
+    assert.ok(row, 'DEPLOY.md has no INCENTIVE_FEE_OWNERS row')
+    assert.match(
+      row,
+      /allowlist/i,
+      'the row never mentions the allowlist role — a served owner outside the list refuses the build with 503 since S3',
+    )
+    assert.ok(
+      !row.includes('does not create'),
+      'the row still claims the transaction does not create the owner ATA — false since S1 splices CreateIdempotent before the transfer',
+    )
+  })
+
+  it('.env.example documents the allowlist role and drops the manual-ATA requirement', () => {
+    const env = read('.env.example')
+    const at = env.indexOf('INCENTIVE_FEE_OWNERS')
+    assert.ok(at > 0, '.env.example does not mention INCENTIVE_FEE_OWNERS')
+    const window = env.slice(Math.max(0, at - 1500), at + 200)
+    assert.match(
+      window,
+      /allowlist/i,
+      'the .env.example comment never mentions the allowlist role of INCENTIVE_FEE_OWNERS',
+    )
+    assert.ok(
+      !window.includes('must already hold'),
+      '.env.example still requires the owner ATA to exist beforehand — false since S1 creates it idempotently in the same transaction',
+    )
+  })
+
+  it('the 1.2.0 changelog entry documents the owner-allowlist 503 and the over-45-bps fallback', () => {
+    const entry = CHANGELOG()
+      .split(/^## /m)
+      .find((section) => section.startsWith('1.2.0'))
+    assert.ok(entry, 'the changelog has no 1.2.0 entry')
+    assert.match(
+      entry,
+      /served fee owner is not one of the\s+configured/,
+      'the 503 trigger added in S3 (served owner outside INCENTIVE_FEE_OWNERS) is externally observable and undocumented',
+    )
+    assert.match(
+      entry,
+      /above 45 bps/,
+      'the S2 rule (a served rate above 45 bps falls back to 40 bps on the first configured owner) is externally observable and undocumented',
+    )
+  })
+})
+
 describe('versioning', () => {
   it('the documents declare 1.2.0 at the unversioned paths and the changelog has every entry', () => {
     const json = JSON_DOC()
