@@ -38,6 +38,7 @@ import type { DbcPoolMigrationState } from './dbc-migration.ts'
 import { getIncentiveFeeOwners } from './config.ts'
 import {
   incentiveFeeAmount,
+  IncentiveFeeSpliceError,
   IncentiveFeeUnavailableError,
   resolveIncentiveFee,
   type FetchIncentiveFeeTerms,
@@ -509,7 +510,9 @@ export async function prepareTradeTx(
     )
   }
 
-  const { transaction, lastValidBlockHeight } = await buildDbcSwapTx(
+  let built: { transaction: string; lastValidBlockHeight: number }
+  try {
+    built = await buildDbcSwapTx(
     {
       poolAddress: read.poolInfo.poolAddress,
       ownerAddress,
@@ -531,6 +534,17 @@ export async function prepareTradeTx(
     },
     deps,
   )
+  } catch (err) {
+    // IF-S-1: a splice failure means the SDK's transaction layout drifted —
+    // fail closed, but as a legible upstream error rather than a bare 500.
+    if (err instanceof IncentiveFeeSpliceError) {
+      throw new TradeError(`Incentive-fee transfer could not be placed: ${err.message}`, 502, {
+        error: 'upstream_error',
+      })
+    }
+    throw err
+  }
+  const { transaction, lastValidBlockHeight } = built
   return {
     transaction,
     amountIn: amountIn.toString(),

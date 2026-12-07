@@ -59,7 +59,7 @@ import {
 } from './upload.ts'
 import { fetchRemoteImage, ImageFetchError } from './image-fetch.ts'
 import { U64_MAX, isZeroAmountInput, parseFirstBuyAtoms, parseFirstBuyUiAmount } from './first-buy.ts'
-import { parseScaledUiMultiplier } from './dbc-shared.ts'
+import { parseScaledUiMultiplier, SPL_TOKEN_PROGRAM_ID } from './dbc-shared.ts'
 import {
   getIncentiveFeeOwners,
   HIGH_SLIPPAGE_MAX_BPS,
@@ -67,6 +67,7 @@ import {
 } from './config.ts'
 import {
   IncentiveFeeUnavailableError,
+  IncentiveFeeSpliceError,
   resolveIncentiveFee,
   type FetchIncentiveFeeTerms,
 } from './incentive-fee.ts'
@@ -710,6 +711,18 @@ export async function prepareLaunch(
         quoteDecimals: entry.quote.decimals,
         quoteTokenProgram: entry.quote.tokenProgram,
       }
+    } else {
+      // Zero rate (or a null owner): no transfer is spliced, but the
+      // response contract (1.2.0) still reports `incentiveFee` with
+      // amount "0" whenever there is a first buy. The owner/decimals are
+      // never read at a zero rate — the splice is skipped — so the
+      // placeholders are inert.
+      incentiveParam = {
+        bps: 0,
+        owner: incentive.owner ?? payerAddress,
+        quoteDecimals: entry.quote.decimals ?? 0,
+        quoteTokenProgram: entry.quote.tokenProgram ?? SPL_TOKEN_PROGRAM_ID,
+      }
     }
   }
 
@@ -785,19 +798,31 @@ export async function prepareLaunch(
 
   // ── 7. transaction build ────────────────────────────────────────────────
   const buildTx = deps.buildTx ?? ((p: Parameters<typeof buildLaunchTx>[0]) => buildLaunchTx(p, deps.buildTxDeps))
-  const tx = await buildTx({
-    name: identity.name,
-    symbol: identity.symbol,
-    metadataUrl: metadataResult.url,
-    payerAddress,
-    configKey,
-    quoteMint,
-    firstBuyAtoms,
-    firstBuySlippageBps,
-    ...(mintPublicKey ? { mintPublicKey } : {}),
-    ...(incentiveParam ? { incentive: incentiveParam } : {}),
-    clientIp,
-  })
+  let tx: LaunchTxResult
+  try {
+    tx = await buildTx({
+      name: identity.name,
+      symbol: identity.symbol,
+      metadataUrl: metadataResult.url,
+      payerAddress,
+      configKey,
+      quoteMint,
+      firstBuyAtoms,
+      firstBuySlippageBps,
+      ...(mintPublicKey ? { mintPublicKey } : {}),
+      ...(incentiveParam ? { incentive: incentiveParam } : {}),
+      clientIp,
+    })
+  } catch (err) {
+    // IF-S-1: a splice failure means the SDK's transaction layout drifted —
+    // fail closed, but as a legible upstream error rather than a bare 500.
+    if (err instanceof IncentiveFeeSpliceError) {
+      throw new LaunchError(`Incentive-fee transfer could not be placed: ${err.message}`, 502, {
+        error: 'upstream_error',
+      })
+    }
+    throw err
+  }
 
   return {
     ...tx,

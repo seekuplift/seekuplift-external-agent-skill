@@ -166,13 +166,18 @@ export async function resolveIncentiveFee(
       return { bps: 0, owner: null, source: 'none' }
     }
     return { bps: terms.feeBps, owner: terms.feeOwner, source: 'terms' }
-  } catch {
+  } catch (err) {
     const owner = options.configuredOwners?.[0] ?? null
     if (!owner) {
       throw new IncentiveFeeUnavailableError(
         'terms fetch failed and INCENTIVE_FEE_OWNERS is not configured',
       )
     }
+    // The fallback charges real money — never silent in the logs.
+    console.warn(
+      `[incentive-fee] terms load failed for ${wallet} — falling back to ${INCENTIVE_FEE_FALLBACK_BPS} bps on ${owner}:`,
+      err instanceof Error ? err.message : err,
+    )
     return { bps: INCENTIVE_FEE_FALLBACK_BPS, owner, source: 'fallback' }
   }
 }

@@ -586,6 +586,23 @@ describe('buildLaunchTx first-buy incentive fee', () => {
     assert.ok(Buffer.from(result.transaction, 'base64').length < 1232, 'launch tx stays under 1,232 bytes')
   })
 
+  it('a zero-rate incentive emits incentiveFee amount "0" and splices nothing (contract 1.2.0)', async () => {
+    const { Keypair } = await import('@solana/web3.js')
+    const mintKeypair = Keypair.generate()
+    const result = await buildLaunchTx(
+      { ...baseParams, quoteMint: SKR_MINT.toString(), firstBuyAtoms: 1_000_000n,
+        incentive: { bps: 0, owner: OWNER.toString(), quoteDecimals: 6, quoteTokenProgram: SPL_TOKEN_PROGRAM_ID } },
+      {
+        connection,
+        client: makeLaunchClient(() => mimicLaunchFirstBuyTx({ quoteSol: false, wrapAmount: 0n, mintSigner: mintKeypair.publicKey })) as never,
+        generateMint: async () => mintKeypair,
+      },
+    )
+    assert.deepEqual(result.incentiveFee, { bps: 0, amount: '0', quoteMint: SKR_MINT.toString() })
+    const tx = Transaction.from(Buffer.from(result.transaction, 'base64'))
+    assert.equal(transferCheckedIxs(tx).length, 0)
+  })
+
   it('no incentive param → no transfer instruction, no response field', async () => {
     const { Keypair } = await import('@solana/web3.js')
     const mintKeypair = Keypair.generate()

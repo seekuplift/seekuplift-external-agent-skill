@@ -224,7 +224,7 @@ Uploads image + metadata through the backend proxy and builds the launch transac
 
 `firstBuyAtoms` is `null` when the launch has no first buy. `quoteMint`/`quoteSymbol`/`quoteDecimals` are the chosen config's quote asset — `firstBuyAtoms` (and the first-buy amount in the transaction) is denominated in it. `mintVanity` is present only when the service generated the mint: `true` = the address is a vanity address ending in `up`, `false` = the vanity service was unavailable and the mint is a plain random address (the `note` says so; the launch is otherwise identical). `lastValidBlockHeight` (optional) is the expiry bound from the same blockhash read — keep it for the **submit protocol** below.
 
-**Errors**: `400 { error }` validation (incl. `donation_cause_required` / `unknown_cause` with `causesOffered`); `409 { error: "mint_already_exists", mintAddress }` the `mintPublicKey` you sent already has an on-chain account — if it is your launched coin, do not relaunch; `403 { error: "geo_restricted", region, regionName, feature, message }`; `429` upload rate limit (see **Limits**); `502 { error: "upstream_error" }` upstream failure.
+**Errors**: `400 { error }` validation (incl. `donation_cause_required` / `unknown_cause` with `causesOffered`); `409 { error: "mint_already_exists", mintAddress }` the `mintPublicKey` you sent already has an on-chain account — if it is your launched coin, do not relaunch; `403 { error: "geo_restricted", region, regionName, feature, message }`; `429` upload rate limit (see **Limits**); `502 { error: "upstream_error" }` upstream failure; `503 { "error": "incentive_fee_unavailable", "retryable": true }` when a first buy's incentive-fee terms cannot be loaded and no fallback owner is configured — wait and retry.
 
 ---
 
@@ -239,11 +239,13 @@ Off-chain swap quote for a live curve pool.
   "poolAddress": "<base58 — a pool's id from /api/pools or a launch response>",
   "side": "buy",
   "amountIn": "1000000",
+  "ownerPublicKey": "<base58 — optional>",
   "slippageBps": 50
 }
 ```
 
 - `side`: `"buy"` (quote → base) or `"sell"` (base → quote).
+- `ownerPublicKey`: optional — the trading wallet. Pass it whenever you have it (contract 1.2.0): the incentive fee comes out of a buy's input, so the service then quotes the buy on `amountIn` **minus** the fee and returns `incentiveFee: { bps, amount, quoteMint }` — a `minimumAmountOut` from such a quote keeps the full slippage tolerance on `/api/trade/tx`. Quoting without it prices the full `amountIn`, and the buy's effective slippage tolerance on the tx shrinks by roughly the fee rate (at `slippageBps: 0` the transaction cannot land).
 - `amountIn`: base-10 integer atom **string**, ≤ `18446744073709551615` (u64 max — larger is a `400`). Buy → **quote** atoms (lamports for SOL-quoted pools, `quoteDecimals` otherwise — check `poolInfo.quoteDecimals`/`quoteScaledUiAmount`, never assume 1e9). Sell → **base** atoms (`baseDecimals`). A user amount in display units converts as `display × 10^decimals ÷ multiplier` — the multiplier is the config's `quote.scaledUiAmountMultiplier` (`null` = 1); before you hold a quote, take the decimals from the config's `quote.decimals`.
 - `slippageBps`: optional, 0–1000, default 50. Above 1000 needs `"allowHighSlippage": true`, which raises the cap to 5000; anything over the cap is `400 { "error": "slippage_too_high", "maxSlippageBps": … }`. The floor is never zero. Same rule on `/api/trade/tx`, which also refuses an `amountIn` too small to return anything with `400 { "error": "zero_output" }` (the quote endpoint still answers, with `amountOut: "0"`).
 
@@ -321,7 +323,7 @@ Builds the unsigned swap transaction.
 
 `quote` is always populated — the fresh quote behind the floor. `lastValidBlockHeight` (optional) bounds the transaction's validity — see the **submit protocol** below.
 
-**Errors**: same set as the quote endpoint.
+**Errors**: same set as the quote endpoint, plus `503 { "error": "incentive_fee_unavailable", "retryable": true }` when the incentive-fee terms cannot be loaded and no fallback owner is configured — wait and retry; never strip the fee yourself.
 
 ---
 
