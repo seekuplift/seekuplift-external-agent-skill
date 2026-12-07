@@ -303,6 +303,41 @@ describe('resolveIncentiveFee', () => {
       (err: unknown) => err instanceof IncentiveFeeUnavailableError,
     )
   })
+
+  // S2: the spec's highest current rate is 45 bps (unreferred). Raising the
+  // rate is a money-path product change that must ship with the service, so
+  // a served rate above 45 — or a non-integer rate — reads as a broken/
+  // compromised backend and takes the FAILED-LOAD fallback (40 bps on the
+  // configured owner), exactly as the app's resolveIncentiveFeeTerms treats
+  // it; it must never charge the served rate.
+  it('a served rate above 45 bps falls back to 40 bps, never the served rate', async () => {
+    for (const served of [46, 100, 9_999]) {
+      const resolved = await resolveIncentiveFee('w', null, {
+        fetchTerms: async () => ({ feeBps: served, feeOwner: OWNER.toString() }),
+        configuredOwners: [FEE_OWNER.toString()],
+      })
+      assert.equal(resolved.bps, INCENTIVE_FEE_FALLBACK_BPS, `feeBps ${served} must not charge`)
+      assert.equal(resolved.owner, FEE_OWNER.toString(), 'the fallback owner, not the served one')
+      assert.equal(resolved.source, 'fallback')
+    }
+  })
+
+  it('a non-integer served rate is a failed load → the fallback', async () => {
+    const resolved = await resolveIncentiveFee('w', null, {
+      fetchTerms: async () => ({ feeBps: 40.5, feeOwner: OWNER.toString() }),
+      configuredOwners: [FEE_OWNER.toString()],
+    })
+    assert.equal(resolved.bps, INCENTIVE_FEE_FALLBACK_BPS)
+    assert.equal(resolved.source, 'fallback')
+  })
+
+  it('exactly 45 bps is still served as-is', async () => {
+    const resolved = await resolveIncentiveFee('w', null, {
+      fetchTerms: async () => ({ feeBps: 45, feeOwner: FEE_OWNER.toString() }),
+      configuredOwners: [FEE_OWNER.toString()],
+    })
+    assert.deepEqual(resolved, { bps: 45, owner: FEE_OWNER.toString(), source: 'terms' })
+  })
 })
 
 // ─── ATA derivation + transfer shape ─────────────────────────────────────────

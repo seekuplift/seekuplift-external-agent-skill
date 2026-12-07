@@ -47,8 +47,15 @@ import { SPL_TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID } from './dbc-shared.ts'
 export const INCENTIVE_FEE_FALLBACK_BPS = 40
 
 const BPS_DENOMINATOR = 10_000n
-/** Backend cap (`MAX_INCENTIVE_FEE_BPS`): anything above is a broken shape. */
-const MAX_FEE_BPS = 10_000
+/**
+ * The spec's highest current rate (45 bps unreferred; decision F1). The
+ * backend can lower the rate or switch it to zero, but RAISING it is a
+ * money-path product change that must ship with this service — so a served
+ * rate above the cap reads as a broken/compromised backend and takes the
+ * failed-load fallback, never the served rate (mirrors the app's
+ * `INCENTIVE_FEE_MAX_BPS` in src/domain/incentive-fee.ts).
+ */
+const MAX_FEE_BPS = 45
 
 const ASSOCIATED_TOKEN_PROGRAM_ID = new PublicKey(
   'ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL',
@@ -164,7 +171,10 @@ export async function resolveIncentiveFee(
 ): Promise<ResolvedIncentiveFee> {
   const fetchTerms = options.fetchTerms ?? fetchIncentiveFeeTerms
   try {
-    const terms = await fetchTerms(wallet, clientIp)
+    // The shape validation runs here — not only inside the default fetch —
+    // so a malformed or out-of-range rate can never charge however the
+    // terms were produced. `parseTermsShape` throws → the fallback path.
+    const terms = parseTermsShape(await fetchTerms(wallet, clientIp))
     if (terms.feeBps === 0 || terms.feeOwner == null) {
       return { bps: 0, owner: null, source: 'none' }
     }
