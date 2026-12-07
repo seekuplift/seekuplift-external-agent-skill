@@ -149,6 +149,46 @@ describe('skill.json ↔ SKILL.md agreement', () => {
   it('every endpoint, field and fee claim agrees', () => {
     assertJsonCoveredByMd(JSON_DOC(), MD(), 'skill')
   })
+
+  it('trade_quote.returns documents incentiveFee (returned when ownerPublicKey is passed)', () => {
+    const caps = JSON_DOC().capabilities as { id: string; returns?: string[] }[]
+    const quote = caps.find((c) => c.id === 'trade_quote')
+    assert.ok(quote, 'no trade_quote capability')
+    assert.ok(
+      quote.returns?.includes('incentiveFee'),
+      'trade_quote.returns omits incentiveFee — the quote returns it whenever ownerPublicKey is passed (contract 1.2.0)',
+    )
+  })
+
+  it('the quote section warns prominently that ownerPublicKey-less quotes leave no slippage room', () => {
+    const md = MD()
+    const section = md.slice(md.indexOf('trade_quote'), md.indexOf('trade_tx'))
+    const marker = section.indexOf('without `ownerPublicKey`')
+    assert.ok(marker >= 0, 'SKILL.md quote section never names quoting without `ownerPublicKey`')
+    const window = section.slice(marker, marker + 400)
+    assert.match(
+      window,
+      /slippage/i,
+      'the ownerPublicKey warning does not mention the slippage cost',
+    )
+    assert.match(
+      window,
+      /almost no slippage|no slippage|slippage (tolerance|room|budget)[^\n]{0,40}(gone|shrink|zero)/i,
+      'the warning does not state that the slippage room collapses',
+    )
+  })
+})
+
+describe('the changelog', () => {
+  it('no entry is dated in the future', () => {
+    const today = new Date().toISOString().slice(0, 10)
+    for (const m of CHANGELOG().matchAll(/^## \d+\.\d+\.\d+ — (\d{4}-\d{2}-\d{2})/gm)) {
+      assert.ok(
+        m[1] <= today,
+        `changelog entry dated ${m[1]} is in the future (today is ${today})`,
+      )
+    }
+  })
 })
 
 describe('the prod-indexed config key', () => {

@@ -4,7 +4,7 @@ The contract documents are `SKILL.md` (markdown, `/skill.md`) and `skill.json`
 (machine readable, `/skill.json`). External agents cache them, so a shape
 change after release ships under a new version.
 
-## 1.2.0 — 2026-12-09
+## 1.2.0 — 2026-12-07
 
 - **Incentive fee (additive)**: every unsigned trade and launch-first-buy
   transaction now carries the referral incentive fee as a token transfer of
@@ -21,10 +21,16 @@ change after release ships under a new version.
 - **`/api/trade/quote` gains optional `ownerPublicKey`** (additive): pass the
   trading wallet and the quote prices a buy on `amountIn` minus the fee and
   returns `incentiveFee` — a `minimumAmountOut` from such a quote keeps the
-  full slippage tolerance on `/api/trade/tx`. New failure shape on the
-  builders: `503 { "error": "incentive_fee_unavailable", "retryable": true }`
-  when the terms cannot be loaded and no fallback owner is configured — wait
-  and retry; the fee is never silently dropped.
+  full slippage tolerance on `/api/trade/tx` (a quote fetched WITHOUT it
+  prices the full `amountIn`, so its floor leaves almost no slippage room
+  once the fee applies — never use it as the tx floor). New failure shape
+  on the builders: `503 { "error": "incentive_fee_unavailable",
+  "retryable": true }` when the terms cannot be loaded and no fallback
+  owner is configured — wait and retry; the fee is never silently dropped.
+  Two behavioral notes: a partial-fill buy (graduation crossing, nonzero
+  `amountLeft`) is charged on the input the curve actually consumed, not
+  the full entered amount; and no fee applies on pools whose quote mint is
+  not SKR, WSOL or USDC (`amount: "0"`), the mints the fee ledger books.
 
 ## 1.1.0 — 2026-11-30
 

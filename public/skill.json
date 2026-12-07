@@ -83,7 +83,7 @@
         "slippageBps": "0-1000, default 50; up to 5000 with allowHighSlippage: true; above the cap is 400 { error: \"slippage_too_high\", maxSlippageBps }",
         "allowHighSlippage": "optional boolean; raises the slippageBps cap from 1000 to 5000 — the floor is never zero"
       },
-      "returns": ["amountOut", "minimumAmountOut", "baseTransferFeeAtomics", "consumedInput", "amountLeft", "amountIn", "slippageBps", "poolInfo"],
+      "returns": ["amountOut", "minimumAmountOut", "baseTransferFeeAtomics", "consumedInput", "amountLeft", "amountIn", "slippageBps", "incentiveFee", "poolInfo"],
       "poolInfoFields": ["poolAddress", "configKey", "baseMint", "baseDecimals", "quoteMint", "quoteDecimals", "quoteSymbol", "quoteScaledUiAmount", "isQuoteSol", "baseTransferFee", "migrationState", "isCompleted"]
     },
     {
