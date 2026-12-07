@@ -755,7 +755,12 @@ describe('buildLaunchTx first-buy incentive fee', () => {
 const TRADE_POOL = POOL_ADDRESS
 const CONFIG_ADDRESS = 'FEAmFp76ezVdR8wvSEtuHVEZw1QJ9MQoupDMcqXECbLD'
 
-function makeTradeMockClient(options: { quoteMint: PublicKey; mimic: () => Transaction }) {
+function makeTradeMockClient(options: {
+  quoteMint: PublicKey
+  mimic: () => Transaction
+  /** Fixed gross consumed input for swapQuote2 — a partial fill when below the swap input. */
+  partialFillConsumed?: bigint
+}) {
   return {
     client: {
       state: {
@@ -783,7 +788,10 @@ function makeTradeMockClient(options: { quoteMint: PublicKey; mimic: () => Trans
         swapQuote2: (args: Record<string, unknown>) => ({
           outputAmount: bnLike(900_000n),
           minimumAmountOut: bnLike(855_000n),
-          includedFeeInputAmount: bnLike((args.amountIn as { toString(): string }).toString()),
+          includedFeeInputAmount: bnLike(
+            options.partialFillConsumed?.toString() ??
+              (args.amountIn as { toString(): string }).toString(),
+          ),
           amountLeft: bnLike(0),
         }),
         swap: async () => options.mimic(),
@@ -804,6 +812,7 @@ function tradeDeps(options: {
   quoteDecimals: number
   sell: boolean
   terms: { feeBps: number; feeOwner: string | null } | 'throw'
+  partialFillConsumed?: bigint
 }) {
   const mimic = () =>
     mimicSwapTx({
@@ -813,7 +822,11 @@ function tradeDeps(options: {
     })
   return {
     connection,
-    ...makeTradeMockClient({ quoteMint: options.quoteMint, mimic }),
+    ...makeTradeMockClient({
+      quoteMint: options.quoteMint,
+      mimic,
+      ...(options.partialFillConsumed != null ? { partialFillConsumed: options.partialFillConsumed } : {}),
+    }),
     catalogDeps: {
       fetchMobileConfig: async () => ({
         cluster: 'mainnet-beta',
@@ -988,6 +1001,73 @@ describe('prepareTradeTx — incentive fee (IF-S-1)', () => {
         return true
       },
     )
+  })
+
+  // S4: buys build through swap2 PartialFill — a graduation-crossing buy
+  // consumes only enough quote to fill the curve and refunds the rest, so
+  // charging floor(entered × bps) would make the effective rate unbounded.
+  // The app (dbc-swap-client.ts) re-prices the fee on the consumed input —
+  // floor(consumed × bps / (10_000 − bps)), capped at the entered fee — and
+  // the API must charge the same.
+  it('partial-fill buy: the fee re-prices on the consumed input, not the full entered amount', async () => {
+    const result = await prepareTradeTx(
+      { poolAddress: TRADE_POOL, ownerPublicKey: OWNER.toString(), side: 'buy', amountIn: '1000000' },
+      null,
+      tradeDeps({
+        quoteMint: SKR_MINT,
+        quoteSymbol: 'SKR',
+        quoteDecimals: 6,
+        sell: false,
+        terms: { feeBps: 45, feeOwner: FEE_OWNER.toString() },
+        partialFillConsumed: 500_000n, // the curve consumes half the swap input
+      }) as never,
+    )
+    // floor(500_000 × 45 / 9_955) = 2_260 — not the entered fee 4_500.
+    assert.equal(result.incentiveFee.amount, '2260')
+    assert.equal(result.incentiveFee.bps, 45)
+    const tx = Transaction.from(Buffer.from(result.transaction, 'base64'))
+    const transfers = transferCheckedIxs(tx)
+    assert.equal(transfers.length, 1)
+    assert.equal(decodeTransfer(transfers[0].ix).amount, 2_260n)
+    // The swap input is still entered − the ENTERED fee: the uncharged fee
+    // portion is never input to the swap and stays with the trader.
+    assert.equal(recordedSwapInputs[0], '995500')
+  })
+
+  it('a full-fill buy still charges the exact entered fee (the cap)', async () => {
+    const result = await prepareTradeTx(
+      { poolAddress: TRADE_POOL, ownerPublicKey: OWNER.toString(), side: 'buy', amountIn: '1000000' },
+      null,
+      tradeDeps({
+        quoteMint: SKR_MINT,
+        quoteSymbol: 'SKR',
+        quoteDecimals: 6,
+        sell: false,
+        terms: { feeBps: 45, feeOwner: FEE_OWNER.toString() },
+        // consumed == the swap input (995_500): floor(995_500×45/9_955) = 4_500
+        // exactly — the formula agrees with the entered fee on a full fill.
+        partialFillConsumed: 995_500n,
+      }) as never,
+    )
+    // consumed == the swap input → amountLeft 0 → full-fill semantics either way.
+    assert.equal(result.incentiveFee.amount, '4500')
+  })
+
+  it('the quote endpoint reports the same consumed-input fee on a partial fill', async () => {
+    const { prepareTradeQuote } = await import('../src/lib/trade.ts')
+    const result = await prepareTradeQuote(
+      { poolAddress: TRADE_POOL, ownerPublicKey: OWNER.toString(), side: 'buy', amountIn: '1000000' },
+      null,
+      tradeDeps({
+        quoteMint: SKR_MINT,
+        quoteSymbol: 'SKR',
+        quoteDecimals: 6,
+        sell: false,
+        terms: { feeBps: 45, feeOwner: FEE_OWNER.toString() },
+        partialFillConsumed: 500_000n,
+      }) as never,
+    )
+    assert.equal(result.incentiveFee?.amount, '2260')
   })
 
   it('a served owner outside INCENTIVE_FEE_OWNERS is a retryable 503, no transaction built', async () => {

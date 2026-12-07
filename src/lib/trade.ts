@@ -38,6 +38,7 @@ import type { DbcPoolMigrationState } from './dbc-migration.ts'
 import { getIncentiveFeeOwners } from './config.ts'
 import {
   incentiveFeeAmount,
+  incentiveFeeOnConsumedBuy,
   IncentiveFeeSpliceError,
   IncentiveFeeUnavailableError,
   resolveIncentiveFee,
@@ -128,6 +129,26 @@ export async function resolveTradeIncentiveFee(
     }
     throw err
   }
+}
+
+/**
+ * IF-S-1 partial-fill parity with the app (dbc-swap-client.ts): buys build
+ * through swap2 PartialFill, so a graduation-crossing buy consumes only part
+ * of the swap input and refunds the rest. The entered-amount fee is correct
+ * only for a full fill — re-price it on the consumed input
+ * (`floor(consumed × bps / (10_000 − bps))`), capped at the entered fee,
+ * whenever the quote reports a partial fill (`amountLeft > 0`). The swap
+ * input is still carved by the ENTERED fee either way: the uncharged portion
+ * is never input to the swap and stays with the trader.
+ */
+export function chargedBuyIncentiveFee(
+  enteredFee: bigint,
+  quote: { amountLeft: bigint; consumedInput: bigint },
+  bps: number,
+): bigint {
+  if (enteredFee <= 0n || quote.amountLeft <= 0n) return enteredFee
+  const filledFee = incentiveFeeOnConsumedBuy(quote.consumedInput, bps)
+  return filledFee < enteredFee ? filledFee : enteredFee
 }
 
 /** The additive response field (spec §3.1/F2): what the transaction charges. */
@@ -390,7 +411,7 @@ export async function prepareTradeQuote(
             incentive,
             swapBaseForQuote
               ? incentiveFeeAmount(quote.minimumAmountOut, incentive.bps)
-              : buyFee,
+              : chargedBuyIncentiveFee(buyFee, quote, incentive.bps),
             read.poolInfo.quoteMint,
           ),
         }
@@ -496,11 +517,14 @@ export async function prepareTradeTx(
 
   // IF-S-1: the sell fee is on the FINAL minimum output — including a
   // caller-tightened floor — transferred after the swap; the buy fee came
-  // out of the entered amount above and the swap receives the rest.
+  // out of the entered amount above and the swap receives the rest. A
+  // partial-fill buy re-prices that buy fee on the consumed input (capped
+  // at the entered fee) — the same charge the app makes, so the API and the
+  // app never disagree on a graduation-crossing fill.
   const feeAmount = incentive.owner
     ? swapBaseForQuote
       ? incentiveFeeAmount(minimumAmountOut, incentive.bps)
-      : buyFee
+      : chargedBuyIncentiveFee(buyFee, result, incentive.bps)
     : 0n
   if (feeAmount > 0n && !read.poolInfo.quoteTokenProgram) {
     throw new TradeError(

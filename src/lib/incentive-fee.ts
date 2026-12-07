@@ -215,6 +215,24 @@ export function incentiveFeeAmount(base: bigint, bps: number): bigint {
 }
 
 /**
+ * The proportional buy fee for the input the curve ACTUALLY consumed on a
+ * PartialFill, in quote-mint base units (ported from the app's
+ * `incentiveFeeOnConsumedBuy`). `incentiveFeeAmount` prices the entered
+ * amount because a full fill spends it all; a graduation-crossing fill
+ * consumes only `consumedInput` of the swap input and refunds the rest, and
+ * charging the entered fee there would make the effective rate unbounded.
+ * The filled-input fee instead solves `fee / (consumed + fee) ≈ bps / 10_000`:
+ * `floor(consumed × bps / (10_000 − bps))`. Callers cap it at the entered
+ * fee; integer flooring stays user-conservative. On a full fill this agrees
+ * with `incentiveFeeAmount(entered, bps)` up to integer rounding, but the
+ * full-fill branch keeps the spec formula exactly.
+ */
+export function incentiveFeeOnConsumedBuy(consumedInput: bigint, bps: number): bigint {
+  if (!Number.isInteger(bps) || bps <= 0 || bps >= 10_000 || consumedInput <= 0n) return 0n
+  return (consumedInput * BigInt(bps)) / (BPS_DENOMINATOR - BigInt(bps))
+}
+
+/**
  * The associated token address of `owner` for `(mint, tokenProgram)` — the
  * canonical PDA derivation (`[owner, tokenProgram, mint]` under the ATA
  * program), the same one the DBC SDK's `getAssociatedTokenAddressSync` uses.
