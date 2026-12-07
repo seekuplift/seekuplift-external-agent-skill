@@ -33,8 +33,9 @@
  *     before the swap.
  *
  * The destination is the incentive owner's plain associated token account
- * for the quote mint — the spec creates those ahead of launch for every
- * supported quote mint (SKR, WSOL, USDC). Nothing here holds a key: the
+ * for the quote mint — created idempotently directly ahead of the transfer
+ * in the same transaction (payer = the trader), because a TransferChecked
+ * into a missing account reverts on-chain. Nothing here holds a key: the
  * transfer's authority is the trader/payer who signs the transaction.
  */
 import { PublicKey, Transaction, TransactionInstruction } from '@solana/web3.js'
@@ -63,6 +64,8 @@ const SWAP2_DISCRIMINATOR = Buffer.from('414b3f4ceb5b5b88', 'hex')
 /** SPL Token / Token-2022 instruction indices the splice locates or builds. */
 const TRANSFER_CHECKED_INSTRUCTION = 12
 const SYSTEM_TRANSFER_INSTRUCTION = 2
+/** ATA program instruction index for CreateIdempotent (0 = Create, 2 = RecoverNested). */
+const CREATE_ATA_IDEMPOTENT_INSTRUCTION = 1
 
 /** The terms could not be loaded AND no fallback owner is configured. */
 export class IncentiveFeeUnavailableError extends Error {
@@ -235,6 +238,36 @@ export function buildTransferCheckedInstruction(params: {
   })
 }
 
+/**
+ * The ATA program's `CreateIdempotent` — data `[1]`, keys payer / ata /
+ * owner / mint / system program / token program. The incentive ATA does not
+ * exist until the first fee lands and the chain rejects a TransferChecked
+ * into an uninitialized account, so this rides directly ahead of the
+ * transfer in the same transaction (free when the account already exists).
+ * The payer is the trader — already the transaction's signer; this service
+ * never holds a key.
+ */
+export function buildCreateAtaIdempotentInstruction(params: {
+  payer: PublicKey
+  ata: PublicKey
+  owner: PublicKey
+  mint: PublicKey
+  tokenProgram: PublicKey
+}): TransactionInstruction {
+  return new TransactionInstruction({
+    programId: ASSOCIATED_TOKEN_PROGRAM_ID,
+    keys: [
+      { pubkey: params.payer, isSigner: true, isWritable: true },
+      { pubkey: params.ata, isSigner: false, isWritable: true },
+      { pubkey: params.owner, isSigner: false, isWritable: false },
+      { pubkey: params.mint, isSigner: false, isWritable: false },
+      { pubkey: SYSTEM_PROGRAM_ID, isSigner: false, isWritable: false },
+      { pubkey: params.tokenProgram, isSigner: false, isWritable: false },
+    ],
+    data: Buffer.from([CREATE_ATA_IDEMPOTENT_INSTRUCTION]),
+  })
+}
+
 function isSwapInstructionData(data: Buffer): boolean {
   return (
     data.length >= 8 &&
@@ -387,7 +420,26 @@ export function spliceIncentiveFeeTransfer(
     decimals: params.quoteDecimals,
     tokenProgram: params.quoteTokenProgram,
   })
-  tx.instructions.splice(params.side === 'buy' ? swapIndex : swapIndex + 1, 0, transfer)
+  // The destination ATA is created idempotently directly ahead of the
+  // transfer — the spec creates the incentive wallet's ATAs ahead of launch,
+  // but a bare TransferChecked into a missing/uninitialized account reverts
+  // on-chain, so the transaction must not depend on that off-chain step.
+  // CreateIdempotent is free when the account exists and never reorders the
+  // §3.2 placement: it sits with the transfer, both together before the
+  // swap (buy) or after it (sell).
+  const createDestinationAta = buildCreateAtaIdempotentInstruction({
+    payer: params.owner,
+    ata: destination,
+    owner: params.feeOwner,
+    mint: params.quoteMint,
+    tokenProgram: params.quoteTokenProgram,
+  })
+  tx.instructions.splice(
+    params.side === 'buy' ? swapIndex : swapIndex + 1,
+    0,
+    createDestinationAta,
+    transfer,
+  )
 }
 
 /** SPL Token and Token-2022 share the transfer layout — both are fine. */

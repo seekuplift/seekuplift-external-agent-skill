@@ -172,10 +172,19 @@ function mimicLaunchFirstBuyTx(options: { quoteSol: boolean; wrapAmount: bigint;
 
 // ─── Instruction inspection helpers ──────────────────────────────────────────
 
+const ATA_PROGRAM_ID = 'ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL'
+
 function transferCheckedIxs(tx: Transaction): { ix: TransactionInstruction; index: number }[] {
   return tx.instructions
     .map((ix, index) => ({ ix, index }))
     .filter(({ ix }) => ix.data.length === 10 && ix.data[0] === 12)
+}
+
+/** Associated-token-program instructions (the fee destination's CreateIdempotent). */
+function ataProgramIxs(tx: Transaction): { ix: TransactionInstruction; index: number }[] {
+  return tx.instructions
+    .map((ix, index) => ({ ix, index }))
+    .filter(({ ix }) => ix.programId.toString() === ATA_PROGRAM_ID)
 }
 
 function swapIndices(tx: Transaction): number[] {
@@ -355,9 +364,14 @@ describe('spliceIncentiveFeeTransfer', () => {
     const transfers = transferCheckedIxs(tx)
     assert.equal(transfers.length, 1)
     assert.equal(transfers[0].index, swaps[0] - 1)
-    // The two instructions before the transfer are the wrap pair.
-    const wrapTransfer = tx.instructions[transfers[0].index - 2]
-    const sync = tx.instructions[transfers[0].index - 1]
+    // Before the transfer: the createATA directly ahead of it, then the wrap pair.
+    const wrapTransfer = tx.instructions[transfers[0].index - 3]
+    const sync = tx.instructions[transfers[0].index - 2]
+    assert.equal(
+      tx.instructions[transfers[0].index - 1].programId.toString(),
+      ATA_PROGRAM_ID,
+      'the destination createATA sits between the SyncNative and the transfer',
+    )
     assert.equal(wrapTransfer.programId.toString(), SystemProgram.programId.toString())
     assert.equal(wrapTransfer.data.readBigUInt64LE(4), 1_000_000n, 'wrap covers the entered amount')
     assert.equal(sync.data[0], 17, 'SyncNative directly precedes the transfer')
@@ -375,7 +389,8 @@ describe('spliceIncentiveFeeTransfer', () => {
     const swaps = swapIndices(tx)
     const transfers = transferCheckedIxs(tx)
     assert.equal(transfers.length, 1)
-    assert.equal(transfers[0].index, swaps[0] + 1, 'transfer directly after the swap')
+    assert.equal(transfers[0].index, swaps[0] + 2, 'createATA + transfer directly after the swap')
+    assert.equal(tx.instructions[swaps[0] + 1].programId.toString(), ATA_PROGRAM_ID)
   })
 
   it('SOL sell: after the swap and before the WSOL CloseAccount', () => {
@@ -387,7 +402,7 @@ describe('spliceIncentiveFeeTransfer', () => {
     const swaps = swapIndices(tx)
     const transfers = transferCheckedIxs(tx)
     assert.equal(transfers.length, 1)
-    assert.equal(transfers[0].index, swaps[0] + 1)
+    assert.equal(transfers[0].index, swaps[0] + 2)
     const close = tx.instructions[transfers[0].index + 1]
     assert.equal(close.data[0], 9, 'the close follows the transfer')
   })
@@ -398,6 +413,47 @@ describe('spliceIncentiveFeeTransfer', () => {
     spliceIncentiveFeeTransfer(tx, spliceParams({ feeAmount: 0n }))
     assert.equal(tx.instructions.length, before)
     assert.equal(transferCheckedIxs(tx).length, 0)
+  })
+
+  // S1: the fee owner's ATA may not exist — a bare TransferChecked into an
+  // uninitialized account reverts on-chain, so every fee-bearing transaction
+  // must carry a CreateIdempotent for the destination directly before the
+  // transfer (payer = the trader), exactly as the app's
+  // src/domain/incentive-fee.ts does.
+  it('creates the fee destination ATA idempotently directly before the transfer (buy)', () => {
+    const tx = mimicSwapTx({ quoteSol: false, sell: false })
+    spliceIncentiveFeeTransfer(tx, spliceParams({ side: 'buy' }))
+    const transfers = transferCheckedIxs(tx)
+    assert.equal(transfers.length, 1)
+    const creates = ataProgramIxs(tx)
+    assert.equal(creates.length, 1, 'exactly one ATA-program instruction')
+    assert.equal(creates[0].index, transfers[0].index - 1, 'directly before the transfer')
+    const ix = creates[0].ix
+    assert.deepEqual([...ix.data], [1], 'CreateIdempotent discriminator')
+    const destination = deriveAssociatedTokenAddress(FEE_OWNER, SKR_MINT, SPL_TOKEN)
+    assert.deepEqual(
+      ix.keys.map((k) => k.pubkey.toString()),
+      [
+        OWNER.toString(),
+        destination.toString(),
+        FEE_OWNER.toString(),
+        SKR_MINT.toString(),
+        SystemProgram.programId.toString(),
+        SPL_TOKEN_PROGRAM_ID,
+      ],
+    )
+    assert.equal(ix.keys[0].isSigner, true, 'the trader pays (and signs) the creation')
+    assert.equal(ix.keys[0].isWritable, true)
+    assert.equal(ix.keys[1].isWritable, true)
+  })
+
+  it('creates the fee destination ATA idempotently directly before the transfer (sell)', () => {
+    const tx = mimicSwapTx({ quoteSol: false, sell: true })
+    spliceIncentiveFeeTransfer(tx, spliceParams({ side: 'sell' }))
+    const transfers = transferCheckedIxs(tx)
+    const creates = ataProgramIxs(tx)
+    assert.equal(creates.length, 1)
+    assert.equal(creates[0].index, transfers[0].index - 1, 'directly before the transfer')
   })
 
   it('a launch first-buy mimic: the swap is the LAST DBC instruction, transfer before it', () => {
@@ -489,7 +545,7 @@ describe('buildDbcSwapTx with the incentive fee', () => {
     assert.equal(decimals, 9)
     const swaps = swapIndices(tx)
     assert.equal(transfers[0].index, swaps[0] - 1)
-    const wrap = tx.instructions[transfers[0].index - 2]
+    const wrap = tx.instructions[transfers[0].index - 3]
     assert.equal(wrap.data.readBigUInt64LE(4), 1_000_000n)
   })
 
@@ -581,7 +637,7 @@ describe('buildLaunchTx first-buy incentive fee', () => {
     const swaps = swapIndices(tx)
     assert.equal(swaps.length, 2, 'createPool + swap')
     assert.equal(transfers[0].index, swaps[1] - 1, 'before the swap (the last DBC ix)')
-    const wrap = tx.instructions[transfers[0].index - 2]
+    const wrap = tx.instructions[transfers[0].index - 3]
     assert.equal(wrap.data.readBigUInt64LE(4), 1_000_000n, 'wrap covers the full entered amount')
     assert.ok(Buffer.from(result.transaction, 'base64').length < 1232, 'launch tx stays under 1,232 bytes')
   })
@@ -771,7 +827,7 @@ describe('prepareTradeTx — incentive fee (IF-S-1)', () => {
     assert.equal(transfers.length, 1)
     assert.equal(decodeTransfer(transfers[0].ix).amount, 4_275n)
     const swaps = swapIndices(tx)
-    assert.equal(transfers[0].index, swaps[0] + 1, 'after the swap')
+    assert.equal(transfers[0].index, swaps[0] + 2, 'after the swap (the createATA leads the pair)')
   })
 
   it('a caller-tightened minimumAmountOut raises the sell fee with it', async () => {
@@ -891,9 +947,9 @@ describe('prepareTradeTx — incentive fee (IF-S-1)', () => {
     assert.equal(decodeTransfer(transfers[0].ix).amount, 4_500n)
     const swaps = swapIndices(tx)
     assert.equal(transfers[0].index, swaps[0] - 1)
-    const sync = tx.instructions[transfers[0].index - 1]
+    const sync = tx.instructions[transfers[0].index - 2]
     assert.equal(sync.data[0], 17, 'transfer is after the SyncNative')
-    const wrap = tx.instructions[transfers[0].index - 2]
+    const wrap = tx.instructions[transfers[0].index - 3]
     assert.equal(wrap.data.readBigUInt64LE(4), 1_000_000n, 'wrap covers the full entered amount')
     assert.ok(Buffer.from(result.transaction, 'base64').length < 1232)
   })
@@ -916,7 +972,7 @@ describe('prepareTradeTx — incentive fee (IF-S-1)', () => {
     const transfers = transferCheckedIxs(tx)
     assert.equal(transfers.length, 1)
     const swaps = swapIndices(tx)
-    assert.equal(transfers[0].index, swaps[0] + 1)
+    assert.equal(transfers[0].index, swaps[0] + 2)
     const close = tx.instructions[transfers[0].index + 1]
     assert.equal(close.data[0], 9, 'the close follows the transfer')
   })
